@@ -44,6 +44,12 @@ class Xophz_Compass_Xp_Subscriptions {
       'callback'            => array( $this, 'get_checkout_url_endpoint' ),
       'permission_callback' => '__return_true',
     ) );
+
+    register_rest_route( 'xp/v1', '/subscriptions/billing-portal', array(
+      'methods'             => WP_REST_Server::CREATABLE,
+      'callback'            => array( $this, 'create_billing_portal_session' ),
+      'permission_callback' => 'is_user_logged_in',
+    ) );
   }
 
   /**
@@ -338,6 +344,32 @@ class Xophz_Compass_Xp_Subscriptions {
       'cancel_url'            => $cancel_url,
     );
 
+    $billing_interval = ( $interval === 'yearly' ) ? 'year' : 'month';
+    if ( class_exists( 'Xophz_Compass_Stripe_Compliance' ) ) {
+      $post_fields = Xophz_Compass_Stripe_Compliance::apply_to_nested_body( $post_fields, array(
+        'mode'     => 'subscription',
+        'amount'   => $final_price,
+        'interval' => $billing_interval,
+      ) );
+    } else {
+      $post_fields['custom_text'] = array(
+        'submit'       => array(
+          'message' => sprintf(
+            'You are charged $%1$s today and renew automatically at $%1$s per %2$s until cancelled. Cancel via Billing Portal or x@mycompassconsulting.com. Terms: %3$s',
+            number_format( $final_price, 2 ),
+            $billing_interval,
+            home_url( '/terms/' )
+          ),
+        ),
+        'after_submit' => array(
+          'message' => 'Cancel any time via your Billing Portal or by emailing x@mycompassconsulting.com at least 1 day before renewal.',
+        ),
+      );
+      if ( ! empty( get_option( 'xophz_stripe_tos_url_configured', false ) ) ) {
+        $post_fields['consent_collection'] = array( 'terms_of_service' => 'required' );
+      }
+    }
+
     $response = wp_remote_post( 'https://api.stripe.com/v1/checkout/sessions', array(
       'headers' => array(
         'Authorization' => 'Bearer ' . $secret_key,
@@ -362,6 +394,47 @@ class Xophz_Compass_Xp_Subscriptions {
       'final_price'      => $final_price,
       'discount_percent' => $discount_percent,
     ) );
+  }
+
+  /**
+   * Open a Stripe Customer Billing Portal session for online subscription cancellation.
+   */
+  public function create_billing_portal_session( WP_REST_Request $request ) {
+    $user_id = get_current_user_id();
+    if ( $user_id <= 0 ) {
+      return new WP_Error( 'unauthorized', 'Authentication required.', array( 'status' => 401 ) );
+    }
+
+    $secret_key = $this->get_secret_key();
+    $return_url = esc_url_raw( (string) ( $request->get_param( 'return_url' ) ?: home_url( '/#xp-settings' ) ) );
+
+    if ( class_exists( 'Xophz_Compass_Stripe_Compliance' ) ) {
+      $customer_id = Xophz_Compass_Stripe_Compliance::resolve_customer_id( $user_id );
+      $portal      = Xophz_Compass_Stripe_Compliance::create_billing_portal_session( $secret_key, $customer_id, $return_url );
+      return is_wp_error( $portal ) ? $portal : rest_ensure_response( $portal );
+    }
+
+    $customer_id = trim( (string) get_user_meta( $user_id, '_stripe_customer_id', true ) );
+    if ( '' === $customer_id || '' === $secret_key ) {
+      return new WP_Error( 'portal_unavailable', 'Billing portal unavailable for this account.', array( 'status' => 404 ) );
+    }
+
+    $res = wp_remote_post( 'https://api.stripe.com/v1/billing_portal/sessions', array(
+      'headers' => array(
+        'Authorization' => 'Bearer ' . trim( $secret_key ),
+        'Content-Type'  => 'application/x-www-form-urlencoded',
+      ),
+      'body'    => http_build_query( array( 'customer' => $customer_id, 'return_url' => $return_url ) ),
+      'timeout' => 15,
+    ) );
+    if ( is_wp_error( $res ) ) {
+      return $res;
+    }
+    $body = json_decode( wp_remote_retrieve_body( $res ), true );
+    if ( empty( $body['url'] ) ) {
+      return new WP_Error( 'portal_failed', $body['error']['message'] ?? 'Unable to open Billing Portal.', array( 'status' => 400 ) );
+    }
+    return rest_ensure_response( array( 'url' => $body['url'] ) );
   }
 
   /**

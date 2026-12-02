@@ -338,6 +338,60 @@ class Xophz_Compass_Xp_Ledger {
   }
 
   /**
+   * Count positive ledger rows for a user matching a source_type and source_id prefix.
+   * When window_seconds < 0, counts all-time; when > 0, counts since now - window_seconds.
+   *
+   * @param int      $user_id
+   * @param string   $source_type
+   * @param string   $source_prefix
+   * @param int      $window_seconds
+   * @param int|null $blog_id
+   * @param int|null $now_ts
+   * @return int
+   */
+  public static function count_user_source_in_window(
+    int $user_id,
+    string $source_type,
+    string $source_prefix,
+    int $window_seconds = -1,
+    ?int $blog_id = null,
+    ?int $now_ts = null
+  ): int {
+    global $wpdb;
+    if ( $user_id <= 0 ) {
+      return 0;
+    }
+    $blog_id = $blog_id ?: self::current_blog_id();
+    $table   = self::table_name();
+    $like    = $source_prefix . '%';
+
+    if ( $window_seconds > 0 ) {
+      $now    = $now_ts ?? time();
+      $cutoff = gmdate( 'Y-m-d H:i:s', $now - $window_seconds );
+      $sql    = $wpdb->prepare(
+        "SELECT COUNT(*) FROM {$table}
+         WHERE user_id = %d AND blog_id = %d AND source_type = %s AND source_id LIKE %s AND created_at >= %s",
+        $user_id,
+        $blog_id,
+        $source_type,
+        $like,
+        $cutoff
+      );
+    } else {
+      $sql = $wpdb->prepare(
+        "SELECT COUNT(*) FROM {$table}
+         WHERE user_id = %d AND blog_id = %d AND source_type = %s AND source_id LIKE %s",
+        $user_id,
+        $blog_id,
+        $source_type,
+        $like
+      );
+    }
+
+    return (int) $wpdb->get_var( $sql );
+  }
+
+  /**
    * Fetch recent ledger entries for a user.
    *
    * @param int      $user_id

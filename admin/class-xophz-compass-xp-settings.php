@@ -75,6 +75,9 @@ class Xophz_Compass_Xp_Settings {
       'commerce' => class_exists('Xophz_Compass_Xp_Commerce_Math')
         ? Xophz_Compass_Xp_Commerce_Math::default_commerce_settings()
         : [],
+      'action_rules' => class_exists('Xophz_Compass_Xp_Action_Rules')
+        ? Xophz_Compass_Xp_Action_Rules::default_action_rules()
+        : [],
     ];
   }
 
@@ -91,7 +94,40 @@ class Xophz_Compass_Xp_Settings {
       $merged['commerce'] = Xophz_Compass_Xp_Commerce_Math::sanitize_commerce_settings($saved_commerce);
     }
 
+    if (class_exists('Xophz_Compass_Xp_Action_Rules')) {
+      $saved_rules = isset($saved['action_rules']) && is_array($saved['action_rules']) ? $saved['action_rules'] : [];
+      $merged['action_rules'] = Xophz_Compass_Xp_Action_Rules::sanitize_action_rules($saved_rules);
+    }
+
     return $merged;
+  }
+
+  /**
+   * Fetch sanitized site action rules.
+   */
+  public static function get_action_rules() {
+    $settings = self::get_settings();
+    $raw = isset($settings['action_rules']) && is_array($settings['action_rules']) ? $settings['action_rules'] : [];
+    if (class_exists('Xophz_Compass_Xp_Action_Rules')) {
+      return Xophz_Compass_Xp_Action_Rules::sanitize_action_rules($raw);
+    }
+    return $raw;
+  }
+
+  /**
+   * Update only the site action rules block.
+   */
+  public static function save_action_rules($rules) {
+    if (!is_array($rules)) {
+      return self::get_action_rules();
+    }
+    $current = self::get_action_rules();
+    $clean = class_exists('Xophz_Compass_Xp_Action_Rules')
+      ? Xophz_Compass_Xp_Action_Rules::sanitize_action_rules($rules, $current)
+      : array_merge($current, $rules);
+
+    self::save_settings(['action_rules' => $clean]);
+    return $clean;
   }
 
   /**
@@ -133,6 +169,10 @@ class Xophz_Compass_Xp_Settings {
     if (isset($settings['commerce']) && is_array($settings['commerce']) && class_exists('Xophz_Compass_Xp_Commerce_Math')) {
       $current_commerce = isset($current['commerce']) && is_array($current['commerce']) ? $current['commerce'] : [];
       $settings['commerce'] = Xophz_Compass_Xp_Commerce_Math::sanitize_commerce_settings($settings['commerce'], $current_commerce);
+    }
+    if (isset($settings['action_rules']) && is_array($settings['action_rules']) && class_exists('Xophz_Compass_Xp_Action_Rules')) {
+      $current_rules = isset($current['action_rules']) && is_array($current['action_rules']) ? $current['action_rules'] : [];
+      $settings['action_rules'] = Xophz_Compass_Xp_Action_Rules::sanitize_action_rules($settings['action_rules'], $current_rules);
     }
     $updated = array_merge($current, $settings);
     update_option(self::$option_key, $updated);

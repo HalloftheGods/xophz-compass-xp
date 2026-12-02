@@ -129,6 +129,9 @@ class Xophz_Compass_Xp_Commerce_Bridge {
       'ap_window_days'       => $window_days,
       'next_ap_expiry'       => $next_expiry,
       'active_tier'          => $tier,
+      'referral_code'        => class_exists( 'Xophz_Compass_Xp_Referrals' )
+        ? Xophz_Compass_Xp_Referrals::get_or_create_code( $user_id )
+        : '',
     ];
   }
 

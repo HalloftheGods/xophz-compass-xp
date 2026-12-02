@@ -16,6 +16,8 @@ import './family-turn.test.mjs';
 import './family-pro.test.mjs';
 import './town-hall-membership.test.mjs';
 import './bootstrap-guard.test.mjs';
+import './commerce-math.test.mjs';
+import './commerce-bridge.test.mjs';
 
 const results = await harness.run();
 if (results.failed > 0) {

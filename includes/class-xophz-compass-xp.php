@@ -134,7 +134,10 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/class-xophz-compass-xp-key-scopes.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/class-xophz-compass-xp-keys.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/class-xophz-compass-xp-bank.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/commerce/class-xophz-compass-xp-commerce-math.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/ledger/class-xophz-compass-xp-ledger.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/class-xophz-compass-xp-settings.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/commerce/class-xophz-compass-xp-commerce-bridge.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-subscriptions.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-doit.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-pro.php';
@@ -204,6 +207,8 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     $this->define_class_hooks( 'Xophz_Compass_Xp_Family_Schema' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Family_Rest' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Town_Hall' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Ledger' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Commerce_Bridge' );
   } 
 
   public function define_class_hooks($class){

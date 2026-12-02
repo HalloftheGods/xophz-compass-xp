@@ -71,7 +71,10 @@ class Xophz_Compass_Xp_Settings {
           'hook_key' => 'ai_unlimited_mode',
           'description' => 'Bypasses standard rate limits for AI generation models.',
         ]
-      ]
+      ],
+      'commerce' => class_exists('Xophz_Compass_Xp_Commerce_Math')
+        ? Xophz_Compass_Xp_Commerce_Math::default_commerce_settings()
+        : [],
     ];
   }
 
@@ -81,7 +84,42 @@ class Xophz_Compass_Xp_Settings {
   public static function get_settings() {
     $saved = get_option(self::$option_key, []);
     $defaults = self::get_default_settings();
-    return wp_parse_args($saved, $defaults);
+    $merged = wp_parse_args($saved, $defaults);
+
+    if (class_exists('Xophz_Compass_Xp_Commerce_Math')) {
+      $saved_commerce = isset($saved['commerce']) && is_array($saved['commerce']) ? $saved['commerce'] : [];
+      $merged['commerce'] = Xophz_Compass_Xp_Commerce_Math::sanitize_commerce_settings($saved_commerce);
+    }
+
+    return $merged;
+  }
+
+  /**
+   * Fetch sanitized commerce loyalty settings.
+   */
+  public static function get_commerce_settings() {
+    $settings = self::get_settings();
+    $raw = isset($settings['commerce']) && is_array($settings['commerce']) ? $settings['commerce'] : [];
+    if (class_exists('Xophz_Compass_Xp_Commerce_Math')) {
+      return Xophz_Compass_Xp_Commerce_Math::sanitize_commerce_settings($raw);
+    }
+    return $raw;
+  }
+
+  /**
+   * Update only the commerce loyalty settings block (shared by XP and Bazaar).
+   */
+  public static function save_commerce_settings($commerce) {
+    if (!is_array($commerce)) {
+      return self::get_commerce_settings();
+    }
+    $current = self::get_commerce_settings();
+    $clean = class_exists('Xophz_Compass_Xp_Commerce_Math')
+      ? Xophz_Compass_Xp_Commerce_Math::sanitize_commerce_settings($commerce, $current)
+      : array_merge($current, $commerce);
+
+    self::save_settings(['commerce' => $clean]);
+    return $clean;
   }
 
   /**
@@ -92,6 +130,10 @@ class Xophz_Compass_Xp_Settings {
       return false;
     }
     $current = self::get_settings();
+    if (isset($settings['commerce']) && is_array($settings['commerce']) && class_exists('Xophz_Compass_Xp_Commerce_Math')) {
+      $current_commerce = isset($current['commerce']) && is_array($current['commerce']) ? $current['commerce'] : [];
+      $settings['commerce'] = Xophz_Compass_Xp_Commerce_Math::sanitize_commerce_settings($settings['commerce'], $current_commerce);
+    }
     $updated = array_merge($current, $settings);
     update_option(self::$option_key, $updated);
     return $updated;
@@ -163,6 +205,14 @@ class Xophz_Compass_Xp_Settings {
     $cutoff_datetime = date('Y-m-d H:i:s', $cutoff_timestamp);
 
     $total_ap = 0.0;
+
+    // 0. Query unified SQL ledger if present
+    if (class_exists('Xophz_Compass_Xp_Ledger')) {
+      $ledger_table = Xophz_Compass_Xp_Ledger::table_name();
+      if ($wpdb->get_var("SHOW TABLES LIKE '{$ledger_table}'") === $ledger_table) {
+        $total_ap += Xophz_Compass_Xp_Ledger::get_user_ap_in_window($user_id, (int) $seconds);
+      }
+    }
 
     // 1. Query achievements table if present
     $table_name = $wpdb->prefix . 'xp_achievements';

@@ -28,10 +28,16 @@ class Xophz_Compass_Xp_Players {
   }
 
   /**
-   * The Mathematical Level-Scaling Engine
+   * The Mathematical Level-Scaling Engine (delegates to Xophz_Compass_Xp_Settings).
    */
   public static function get_required_xp_for_level($level) {
+    $level = (int) $level;
     if ($level <= 1) return 0;
+
+    if (class_exists('Xophz_Compass_Xp_Settings')) {
+      return (int) round(Xophz_Compass_Xp_Settings::get_xp_for_level($level - 1));
+    }
+
     $base_multiplier = apply_filters('xp_base_multiplier', 150);
     $offset_xp       = apply_filters('xp_offset', 100);
     return round($base_multiplier * pow($level - 1, 1.5) + $offset_xp);
@@ -213,7 +219,8 @@ class Xophz_Compass_Xp_Players {
         'gp' => $gp
     ];
 
-    if ( ! self::is_pro_user($user_id) ) {
+    $requires_pro = ! self::allows_standard_customer_xp_ap();
+    if ( $requires_pro && ! self::is_pro_user($user_id) ) {
         if (isset($payload['xp'])) $payload['xp'] = 0;
         if (isset($payload['ap'])) $payload['ap'] = 0;
     }
@@ -247,6 +254,19 @@ class Xophz_Compass_Xp_Players {
     }
 
     return $new_stats;
+  }
+
+  /**
+   * Whether standard customer accounts (non-Pro) may earn XP and AP.
+   */
+  public static function allows_standard_customer_xp_ap() {
+    if (class_exists('Xophz_Compass_Xp_Settings')) {
+      $commerce = Xophz_Compass_Xp_Settings::get_commerce_settings();
+      if (isset($commerce['allow_standard_customers'])) {
+        return (bool) $commerce['allow_standard_customers'];
+      }
+    }
+    return true;
   }
   
   /**

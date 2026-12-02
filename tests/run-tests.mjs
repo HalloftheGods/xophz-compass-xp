@@ -20,6 +20,7 @@ import './commerce-math.test.mjs';
 import './commerce-bridge.test.mjs';
 import './commerce-redemption.test.mjs';
 import './triggers-referrals.test.mjs';
+import './catalog-rest.test.mjs';
 
 const results = await harness.run();
 if (results.failed > 0) {

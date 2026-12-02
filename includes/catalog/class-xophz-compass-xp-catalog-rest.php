@@ -204,6 +204,14 @@ class Xophz_Compass_Xp_Catalog_Rest {
     }
 
     do_action( 'xp_task_completed', $task_id, $user_id, $task );
+    do_action( 'xophz_compass_record_action', 'task_completed', $user_id, [
+      'task_id'  => $task_id,
+      'title'    => (string) $task['title'],
+      'category' => (string) $task['category'],
+      'task_xp'  => (int) $task['xp'],
+      'task_gp'  => (int) $task['gp'],
+      'task_ap'  => (int) $task['ap'],
+    ] );
 
     return [ 'success' => true, 'task' => $task, 'ledger' => $res ];
   }
@@ -287,6 +295,11 @@ class Xophz_Compass_Xp_Catalog_Rest {
     }
 
     do_action( 'xp_reward_redeemed', $reward_id, $user_id, $reward );
+    do_action( 'xophz_compass_record_action', 'reward_redeemed', $user_id, [
+      'reward_id' => $reward_id,
+      'title'     => (string) $reward['title'],
+      'gp_cost'   => $gp_cost,
+    ] );
 
     return [ 'success' => true, 'reward' => self::hydrate_reward( get_post( $reward_id ) ), 'ledger' => $res ];
   }

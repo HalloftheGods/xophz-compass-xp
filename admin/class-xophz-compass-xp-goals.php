@@ -11,6 +11,8 @@ class Xophz_Compass_Xp_Goals {
 
   private $plugin_name;
   private $version;
+  private array $registered_dynamic_hooks = [];
+  private array $last_evaluation = [ 'evaluated' => false, 'won_goals' => [], 'results' => [] ];
 
   public $action_hooks = [
     'init' => 'register_xp_goal_cpt',
@@ -73,68 +75,100 @@ class Xophz_Compass_Xp_Goals {
     $goals = get_posts( array(
       'post_type'      => 'xp_goal',
       'post_status'    => 'publish',
-      'posts_per_page' => -1
+      'posts_per_page' => -1,
     ) );
-
-    $registered_hooks = array();
+    if ( ! is_array( $goals ) ) return;
 
     foreach ( $goals as $goal ) {
-      $config_json = get_post_meta( $goal->ID, '_xp_goal_config', true );
-      if ( empty( $config_json ) ) continue;
+      $config_raw = get_post_meta( $goal->ID, '_goal_config', true );
+      if ( empty( $config_raw ) ) {
+        $config_raw = get_post_meta( $goal->ID, '_xp_goal_config', true );
+      }
+      if ( empty( $config_raw ) ) continue;
 
-      $config = json_decode( $config_json, true );
-      $reqs = $config['requirements'] ?? [];
+      $config = is_array( $config_raw ) ? $config_raw : json_decode( (string) $config_raw, true );
+      $reqs   = is_array( $config['requirements'] ?? null ) ? $config['requirements'] : [];
 
       foreach ( $reqs as $req ) {
-        if ( ( $req['rule'] ?? '' ) === 'wp_hook' ) {
-          $hook_name = $req['hook_name'] ?? '';
-          
-          if ( ! empty( $hook_name ) && ! in_array( $hook_name, $registered_hooks ) ) {
-            add_action( $hook_name, function( ...$args ) use ( $hook_name ) {
-              $user_id = get_current_user_id();
+        if ( ( $req['rule'] ?? '' ) !== 'wp_hook' ) continue;
+        $hook_name = sanitize_text_field( (string) ( $req['hook_name'] ?? '' ) );
+        if ( '' === $hook_name || in_array( $hook_name, $this->registered_dynamic_hooks, true ) ) continue;
 
-              // Special handling for known hooks to extract User ID if not logged in
-              if ( $hook_name === 'user_register' && isset( $args[0] ) ) {
-                $user_id = $args[0];
-              } else if ( $hook_name === 'woocommerce_payment_complete' && isset( $args[0] ) && function_exists( 'wc_get_order' ) ) {
-                $order = wc_get_order( $args[0] );
-                if ( $order ) {
-                  $user_id = $order->get_user_id();
-                }
-              }
-
-              if ( $user_id ) {
-                $payload = array( 'hook_args' => $args );
-                $this->evaluate_goals( 'wp_hook:' . $hook_name, $user_id, $payload );
-              }
-            }, 10, 10 );
-            
-            $registered_hooks[] = $hook_name;
+        add_action( $hook_name, function( ...$args ) use ( $hook_name ) {
+          $extracted = Xophz_Compass_Xp_Goal_Evaluator::extract_hook_user_id( $hook_name, $args );
+          $user_id   = (int) ( $extracted['user_id'] ?? 0 );
+          if ( $user_id > 0 ) {
+            $payload = array_merge( [ 'hook_args' => $args ], $extracted['payload'] ?? [] );
+            $this->evaluate_goals( 'wp_hook:' . $hook_name, $user_id, $payload );
           }
-        }
+        }, 10, 10 );
+
+        $this->registered_dynamic_hooks[] = $hook_name;
       }
     }
+  }
+
+  public function can_manage_goals(): bool {
+    return current_user_can( 'manage_options' ) || current_user_can( 'manage_woocommerce' );
   }
 
   public function register_goal_rest_routes() {
     register_rest_route( 'xp/v1', '/goals', array(
       array(
-        'methods'  => 'GET',
-        'callback' => array( $this, 'rest_get_goals' ),
+        'methods'             => 'GET',
+        'callback'            => array( $this, 'rest_get_goals' ),
         'permission_callback' => function() { return is_user_logged_in(); },
       ),
       array(
-        'methods'  => 'POST',
-        'callback' => array( $this, 'rest_create_goal' ),
-        'permission_callback' => function() { return is_user_logged_in() && current_user_can('manage_options'); },
+        'methods'             => 'POST',
+        'callback'            => array( $this, 'rest_create_goal' ),
+        'permission_callback' => array( $this, 'can_manage_goals' ),
       )
     ));
 
     register_rest_route( 'xp/v1', '/goals/(?P<id>\d+)', array(
-      'methods'  => 'POST',
-      'callback' => array( $this, 'rest_update_goal' ),
-      'permission_callback' => function() { return is_user_logged_in() && current_user_can('manage_options'); },
+      array(
+        'methods'             => 'POST',
+        'callback'            => array( $this, 'rest_update_goal' ),
+        'permission_callback' => array( $this, 'can_manage_goals' ),
+      ),
+      array(
+        'methods'             => 'DELETE',
+        'callback'            => array( $this, 'rest_delete_goal' ),
+        'permission_callback' => array( $this, 'can_manage_goals' ),
+      )
     ));
+
+    register_rest_route( 'xp/v1', '/goals/simulate', array(
+      'methods'             => 'POST',
+      'callback'            => array( $this, 'rest_simulate_goals' ),
+      'permission_callback' => array( $this, 'can_manage_goals' ),
+    ));
+  }
+
+  public function rest_delete_goal( $request ) {
+    $post_id = (int) $request->get_param( 'id' );
+    $post    = get_post( $post_id );
+    if ( ! $post || 'xp_goal' !== $post->post_type ) {
+      return new WP_Error( 'not_found', 'Goal not found', array( 'status' => 404 ) );
+    }
+    wp_delete_post( $post_id, true );
+    return rest_ensure_response( array( 'success' => true, 'deleted_id' => $post_id ) );
+  }
+
+  public function rest_simulate_goals( $request ) {
+    $params      = $request->get_json_params();
+    $action_slug = sanitize_text_field( (string) ( $params['action_slug'] ?? '' ) );
+    $user_id     = absint( $params['user_id'] ?? get_current_user_id() );
+    $payload     = is_array( $params['payload'] ?? null ) ? $params['payload'] : [];
+    $commit      = ! empty( $params['commit'] );
+    $now_ts      = isset( $params['timestamp'] ) && is_numeric( $params['timestamp'] ) ? (int) $params['timestamp'] : null;
+
+    if ( '' === $action_slug || $user_id <= 0 ) {
+      return new WP_Error( 'invalid_args', 'action_slug and user_id are required', array( 'status' => 400 ) );
+    }
+
+    return rest_ensure_response( $this->simulate_action( $action_slug, $user_id, $payload, $commit, $now_ts ) );
   }
 
   public function rest_get_goals() {
@@ -288,217 +322,158 @@ class Xophz_Compass_Xp_Goals {
    * The Goals Evaluation Engine.
    * Runs whenever an xp_log is recorded.
    */
-  public function evaluate_goals( $action_name, $user_id, $payload = [] ) {
-    if ( ! $user_id ) return;
+  public function simulate_action( string $action_slug, int $user_id, array $payload = [], bool $commit = false, ?int $now_ts = null ): array {
+    $ts = null !== $now_ts ? $now_ts : (int) current_time( 'timestamp' );
 
-    // 1. Maintain the running metric counts
-    $metric_key = sanitize_text_field( $action_name );
-    
-    // Increment the base count
-    $current_count = (float) get_user_meta( $user_id, '_xp_metric_' . $metric_key, true );
-    $new_count = $current_count + 1;
-    update_user_meta( $user_id, '_xp_metric_' . $metric_key, $new_count );
-
-    // Keep running sums of any numeric payload fields
-    foreach ( $payload as $key => $value ) {
-      if ( is_numeric( $value ) ) {
-        $safe_key = sanitize_key( $key );
-        $current_sum = (float) get_user_meta( $user_id, '_xp_metric_' . $metric_key . '_sum_' . $safe_key, true );
-        update_user_meta( $user_id, '_xp_metric_' . $metric_key . '_sum_' . $safe_key, $current_sum + (float) $value );
+    if ( $commit ) {
+      if ( null !== $now_ts ) {
+        $eval = $this->evaluate_goals( $action_slug, $user_id, $payload, $ts, 0 );
+      } else {
+        $this->last_evaluation = [ 'evaluated' => false, 'won_goals' => [], 'results' => [] ];
+        do_action( 'xophz_compass_record_action', $action_slug, $user_id, $payload );
+        $eval = ! empty( $this->last_evaluation['evaluated'] )
+          ? $this->last_evaluation
+          : $this->evaluate_goals( $action_slug, $user_id, $payload, $ts, 0 );
       }
+      return [
+        'success'     => true,
+        'commit'      => true,
+        'action_slug' => $action_slug,
+        'user_id'     => $user_id,
+        'won_goals'   => $eval['won_goals'] ?? [],
+        'results'     => $eval['results'] ?? [],
+        'stats'       => class_exists( 'Xophz_Compass_Xp_Players' ) ? Xophz_Compass_Xp_Players::get_user_stats( $user_id ) : [],
+      ];
     }
 
-    // 2. Fetch all active goals
-    $goals = get_posts( array(
+    $goals     = $this->load_published_goals();
+    $won_ids   = $this->read_won_goal_ids( $user_id );
+    $won_goals = [];
+    $traces    = [];
+
+    foreach ( $goals as $goal ) {
+      $config = $this->decode_goal_config( $goal->ID );
+      if ( ! is_array( $config ) ) continue;
+      $freq     = (string) ( $config['frequency'] ?? 'one_time' );
+      $eligible = Xophz_Compass_Xp_Goal_Evaluator::is_frequency_eligible( (int) $goal->ID, $freq, $user_id, $won_ids, $ts );
+      $eval     = Xophz_Compass_Xp_Goal_Evaluator::evaluate_all( $config, $user_id, $action_slug, $payload, $ts, true );
+      $would    = $eligible && ! empty( $eval['passed'] );
+      if ( $would ) {
+        $won_goals[] = [ 'goal_id' => (int) $goal->ID, 'title' => (string) $goal->post_title, 'outcomes' => $config['outcomes'] ?? [] ];
+      }
+      $traces[] = [
+        'goal_id'  => (int) $goal->ID,
+        'title'    => (string) $goal->post_title,
+        'eligible' => $eligible,
+        'passed'   => $would,
+        'checks'   => $eval['checks'],
+        'outcomes' => $config['outcomes'] ?? [],
+      ];
+    }
+
+    return [
+      'success'     => true,
+      'commit'      => false,
+      'action_slug' => $action_slug,
+      'user_id'     => $user_id,
+      'won_goals'   => $won_goals,
+      'results'     => $traces,
+      'stats'       => class_exists( 'Xophz_Compass_Xp_Players' ) ? Xophz_Compass_Xp_Players::get_user_stats( $user_id ) : [],
+    ];
+  }
+
+  /**
+   * The Goals Evaluation Engine.
+   * Runs whenever xophz_compass_record_action fires or during cascading milestone wins.
+   */
+  public function evaluate_goals( $action_name, $user_id, $payload = [], $now_ts = null, int $depth = 0 ) {
+    $uid = (int) $user_id;
+    if ( $uid <= 0 ) {
+      return [ 'evaluated' => false, 'won_goals' => [], 'results' => [] ];
+    }
+
+    $ts         = null !== $now_ts ? (int) $now_ts : (int) current_time( 'timestamp' );
+    $clean_name = sanitize_text_field( (string) $action_name );
+    $safe_pay   = is_array( $payload ) ? $payload : [];
+
+    if ( 0 === $depth ) {
+      Xophz_Compass_Xp_Goal_Evaluator::record_action_metrics( $uid, $clean_name, $safe_pay, $ts );
+    }
+
+    $goals     = $this->load_published_goals();
+    $won_ids   = $this->read_won_goal_ids( $uid );
+    $won_goals = [];
+    $traces    = [];
+
+    foreach ( $goals as $goal ) {
+      $config = $this->decode_goal_config( $goal->ID );
+      if ( ! is_array( $config ) ) continue;
+
+      $frequency = (string) ( $config['frequency'] ?? 'one_time' );
+      $eligible  = Xophz_Compass_Xp_Goal_Evaluator::is_frequency_eligible( (int) $goal->ID, $frequency, $uid, $won_ids, $ts );
+      if ( ! $eligible ) {
+        $traces[] = [ 'goal_id' => (int) $goal->ID, 'title' => (string) $goal->post_title, 'eligible' => false, 'passed' => false, 'checks' => [] ];
+        continue;
+      }
+
+      $eval   = Xophz_Compass_Xp_Goal_Evaluator::evaluate_all( $config, $uid, $clean_name, $safe_pay, $ts, false );
+      $passed = ! empty( $eval['passed'] );
+      $traces[] = [
+        'goal_id'  => (int) $goal->ID,
+        'title'    => (string) $goal->post_title,
+        'eligible' => true,
+        'passed'   => $passed,
+        'checks'   => $eval['checks'],
+      ];
+
+      if ( ! $passed ) continue;
+
+      if ( ! in_array( (int) $goal->ID, $won_ids, true ) ) {
+        $won_ids[] = (int) $goal->ID;
+        update_user_meta( $uid, '_xp_won_goals', wp_json_encode( $won_ids ) );
+      }
+      update_user_meta( $uid, '_xp_goal_last_won_' . $goal->ID, $ts );
+
+      $outcomes = is_array( $config['outcomes'] ?? null ) ? $config['outcomes'] : [];
+      Xophz_Compass_Xp_Goal_Evaluator::apply_outcomes( $outcomes, $uid, (int) $goal->ID, (string) $goal->post_title, $ts );
+      do_action( 'xophz_compass_goal_won', $uid, (int) $goal->ID, (string) $goal->post_title );
+
+      $won_goals[] = [ 'goal_id' => (int) $goal->ID, 'title' => (string) $goal->post_title, 'outcomes' => $outcomes ];
+    }
+
+    if ( ! empty( $won_goals ) && $depth < 3 ) {
+      $chain     = $this->evaluate_goals( '__goal_chain__', $uid, [], $ts, $depth + 1 );
+      $won_goals = array_merge( $won_goals, $chain['won_goals'] ?? [] );
+    }
+
+    $summary = [ 'evaluated' => true, 'won_goals' => $won_goals, 'results' => $traces ];
+    $this->last_evaluation = $summary;
+    return $summary;
+  }
+
+  private function load_published_goals(): array {
+    $posts = get_posts( [
       'post_type'      => 'xp_goal',
       'posts_per_page' => -1,
       'post_status'    => 'publish',
-    ));
-
-    if ( empty( $goals ) ) return;
-
-    $unlocked_goals_json = get_user_meta( $user_id, '_xp_won_goals', true );
-    $unlocked_goals = empty( $unlocked_goals_json ) ? array() : json_decode( $unlocked_goals_json, true );
-
-    $current_time = current_time('timestamp');
-
-    foreach ( $goals as $goal ) {
-      $config_json = get_post_meta( $goal->ID, '_goal_config', true );
-      $config = json_decode( $config_json, true );
-      if ( !is_array($config) ) continue;
-
-      $frequency = $config['frequency'] ?? 'one_time';
-      
-      // Frequency Check
-      if ( $frequency === 'one_time' ) {
-        if ( in_array( $goal->ID, $unlocked_goals ) ) continue;
-      } else if ( $frequency !== 'unlimited' ) {
-        $last_won = (int) get_user_meta( $user_id, '_xp_goal_last_won_' . $goal->ID, true );
-        if ( $last_won > 0 ) {
-          $time_diff = $current_time - $last_won;
-          
-          if ( $frequency === 'daily' && $time_diff < DAY_IN_SECONDS ) continue;
-          if ( $frequency === 'weekly' && $time_diff < WEEK_IN_SECONDS ) continue;
-          if ( $frequency === 'monthly' && $time_diff < (DAY_IN_SECONDS * 30) ) continue;
-        }
-      }
-
-      // Evaluate Requirements
-      $requirements_met = $this->evaluate_requirements( $config['requirements'] ?? [], $user_id, $action_name, $new_count, $payload );
-
-      if ( $requirements_met ) {
-        // Goal Won!
-        if ( ! in_array( $goal->ID, $unlocked_goals ) ) {
-          $unlocked_goals[] = $goal->ID;
-          update_user_meta( $user_id, '_xp_won_goals', wp_json_encode( $unlocked_goals ) );
-        }
-        
-        update_user_meta( $user_id, '_xp_goal_last_won_' . $goal->ID, $current_time );
-
-        // Process Outcomes
-        $this->process_outcomes( $config['outcomes'] ?? [], $user_id );
-
-        // Fire Goal Won Hook
-        do_action( 'xophz_compass_goal_won', $user_id, $goal->ID, $goal->post_title );
-      }
-    }
+      'orderby'        => 'ID',
+      'order'          => 'ASC',
+    ] );
+    return is_array( $posts ) ? $posts : [];
   }
 
-  private function evaluate_requirements( $requirements_array, $user_id, $last_action_slug, $last_action_count, $payload = [] ) {
-    if ( empty($requirements_array) ) return false;
-
-    // For a simple 'All' check, every requirement must return true.
-    foreach ( $requirements_array as $req ) {
-      $rule = $req['rule'] ?? '';
-      
-      if ( $rule === 'specific_event' ) {
-        $action_slug = $req['action_slug'] ?? '';
-        if ( $last_action_slug !== $action_slug ) {
-          return false;
-        }
-      } 
-      else if ( $rule === 'metric_threshold' ) {
-        $action_slug = $req['action_slug'] ?? '';
-        $target = (float) ($req['target'] ?? 0);
-        $op = $req['operator'] ?? '>=';
-        
-        $metric_type = $req['metric_type'] ?? 'count'; // count | sum | single
-        $schema_key = sanitize_key( $req['schema_key'] ?? '' );
-        
-        $value_to_check = 0;
-
-        if ( $metric_type === 'single' ) {
-          // Can only evaluate single-event criteria if this is the action that just fired
-          if ( $last_action_slug !== $action_slug ) return false;
-          if ( !isset( $payload[ $schema_key ] ) ) return false;
-          $value_to_check = (float) $payload[ $schema_key ];
-        } 
-        else if ( $metric_type === 'sum' && !empty($schema_key) ) {
-          // If this is the action that just fired, the sum is already updated in the DB from step 1
-          $value_to_check = (float) get_user_meta( $user_id, '_xp_metric_' . $action_slug . '_sum_' . $schema_key, true );
-        }
-        else {
-          // Default: count occurrences
-          $value_to_check = ($action_slug === $last_action_slug) ? $last_action_count : (float) get_user_meta( $user_id, '_xp_metric_' . $action_slug, true );
-        }
-
-        $passed = false;
-        if ( $op === '>=' ) $passed = $value_to_check >= $target;
-        if ( $op === '=' || $op === '==' ) $passed = $value_to_check == $target;
-        if ( $op === '<=' ) $passed = $value_to_check <= $target;
-        if ( $op === '>' ) $passed = $value_to_check > $target;
-        if ( $op === '<' ) $passed = $value_to_check < $target;
-
-        if ( !$passed ) return false;
-      }
-      else if ( $rule === 'has_points' ) {
-        $point_type = $req['point_type'] ?? 'xp';
-        $target = (float) ($req['target'] ?? 0);
-        $op = $req['operator'] ?? '>=';
-
-        $current = (float) get_user_meta( $user_id, "_xp_total_{$point_type}", true );
-
-        $passed = false;
-        if ( $op === '>=' ) $passed = $current >= $target;
-        if ( $op === '=' || $op === '==' ) $passed = $current == $target;
-        if ( $op === '<=' ) $passed = $current <= $target;
-        if ( $op === '>' ) $passed = $current > $target;
-        if ( $op === '<' ) $passed = $current < $target;
-
-        if ( !$passed ) return false;
-      }
-      else if ( $rule === 'goals_completed' ) {
-        // Milestone logic: Check if specific goals are completed
-        $target_goals = $req['target_goals'] ?? []; // Array of Goal IDs
-        $target_count = (int) ($req['target_count'] ?? count($target_goals));
-        
-        $unlocked_goals_json = get_user_meta( $user_id, '_xp_won_goals', true );
-        $unlocked_goals = empty( $unlocked_goals_json ) ? array() : json_decode( $unlocked_goals_json, true );
-        
-        $matched_count = 0;
-        foreach ( $target_goals as $tid ) {
-          if ( in_array( (int) $tid, $unlocked_goals ) ) {
-            $matched_count++;
-          }
-        }
-        
-        if ( $matched_count < $target_count ) {
-          return false;
-        }
-      }
-      else if ( $rule === 'wp_hook' ) {
-        // Did the system hook just fire?
-        $hook_name = $req['hook_name'] ?? '';
-        
-        // This is evaluated by passing the hook name as the action_name to evaluate_goals
-        // e.g. evaluate_goals('wp_hook:user_register', user_id)
-        if ( $last_action_slug !== 'wp_hook:' . $hook_name ) {
-          return false;
-        }
-      }
-      else {
-        // Unsupported requirement fails by default
-        return false;
-      }
-    }
-
-    return true; // All requirements passed
+  private function read_won_goal_ids( int $user_id ): array {
+    $raw = get_user_meta( $user_id, '_xp_won_goals', true );
+    $arr = is_string( $raw ) && '' !== $raw ? json_decode( $raw, true ) : [];
+    return is_array( $arr ) ? array_map( 'intval', $arr ) : [];
   }
 
-  private function process_outcomes( $outcomes_array, $user_id ) {
-    foreach ( $outcomes_array as $outcome ) {
-      $type = $outcome['type'] ?? '';
-
-      if ( $type === 'points' ) {
-        $amount = (int) ($outcome['amount'] ?? 0);
-        $point_type = $outcome['point_type'] ?? 'xp'; // 'xp', 'ap', 'gp'
-        
-        if ( $amount > 0 ) {
-          if ( class_exists( 'Xophz_Compass_Xp_Players' ) ) {
-            $xp = ($point_type === 'xp') ? $amount : 0;
-            $ap = ($point_type === 'ap') ? $amount : 0;
-            $gp = ($point_type === 'gp') ? $amount : 0;
-            Xophz_Compass_Xp_Players::add_currency( $user_id, $xp, $ap, $gp );
-          } else {
-            $current = (int) get_user_meta( $user_id, "_xp_total_{$point_type}", true );
-            update_user_meta( $user_id, "_xp_total_{$point_type}", $current + $amount );
-          }
-        }
-      }
-      else if ( $type === 'badge_unlock' ) {
-        $badge_id = (int) ($outcome['badge_id'] ?? 0);
-        if ( $badge_id > 0 ) {
-          $unlocked_json = get_user_meta( $user_id, '_xp_unlocked_badges', true );
-          $unlocked = empty( $unlocked_json ) ? array() : json_decode( $unlocked_json, true );
-          
-          if ( !in_array( $badge_id, $unlocked ) ) {
-            $unlocked[] = $badge_id;
-            update_user_meta( $user_id, '_xp_unlocked_badges', wp_json_encode( $unlocked ) );
-            do_action( 'xophz_compass_badge_unlocked', $user_id, $badge_id, get_the_title($badge_id) );
-          }
-        }
-      }
-    }
+  private function decode_goal_config( int $goal_id ): ?array {
+    $raw = get_post_meta( $goal_id, '_goal_config', true );
+    if ( empty( $raw ) ) return null;
+    $cfg = is_array( $raw ) ? $raw : json_decode( (string) $raw, true );
+    return is_array( $cfg ) ? $cfg : null;
   }
+
 
 }

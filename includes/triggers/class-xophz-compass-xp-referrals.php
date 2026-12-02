@@ -330,7 +330,7 @@ class Xophz_Compass_Xp_Referrals {
     $side = 'referral_referrer' === $rule_slug ? 'referrer' : 'referee';
     $referee_key = 'referrer' === $side ? $peer_id : $recipient_id;
 
-    return Xophz_Compass_Xp_Ledger::record( [
+    $res = Xophz_Compass_Xp_Ledger::record( [
       'user_id'         => $recipient_id,
       'source_type'     => 'referral',
       'source_id'       => "wc_order:{$order_id}",
@@ -345,6 +345,16 @@ class Xophz_Compass_Xp_Referrals {
       ],
       'created_at'      => null !== $now_ts ? gmdate( 'Y-m-d H:i:s', $now_ts ) : null,
     ] );
+
+    if ( ! empty( $res['recorded'] ) ) {
+      do_action( 'xophz_compass_record_action', 'referral_converted', $recipient_id, [
+        'order_id' => $order_id,
+        'peer_id'  => $peer_id,
+        'side'     => $side,
+      ] );
+    }
+
+    return $res;
   }
 
   private static function clawback_referral_side(

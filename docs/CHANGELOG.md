@@ -6,9 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Fixed
+- **Goals & Actions automation engine repairs (#7957)**:
+  - Fixed `Xophz_Compass_Xp_Goals::register_dynamic_hooks()` reading `_xp_goal_config` instead of `_goal_config` so native `wp_hook` goals (such as `user_register`, `wp_login`, and WooCommerce/Bazaar order hooks) attach and resolve target user IDs reliably.
+  - Replaced lifetime-only metric counters with calendar-bucketed metrics (`lifetime`, `daily`, `weekly`, `monthly`), added calendar-aligned frequency gating, routed Goal point payouts through `Xophz_Compass_Xp_Ledger::record()` so Goal AP enters rolling 30-day AP windows, supported custom stats, and added bounded `goals_completed` milestone chaining.
+  - Emitted `task_completed`, `reward_redeemed`, site action triggers, and `referral_converted` onto `xophz_compass_record_action`, and preserved underscores when saving custom `action_slug` keys.
 - **An incomplete plugin folder no longer takes the site down**: the bootstrap hard-required `includes/class-xophz-compass-xp.php`, so when a deploy left the folder half copied on 2026-10-26 (80 of 109 files, two Hookshot receivers installing the same release at once) every request on the seven network sites that activate this plugin was a fatal for two days. `xophz_compass_xp_includes_ready()` now checks both bootstrap includes first; when one is missing it logs the file, shows an admin and network-admin notice, defines `XOPHZ_COMPASS_XP_INCOMPLETE` and returns from the main file, and the next request loads normally once the files are there. Tests: `tests/bootstrap-guard.test.mjs`. The deploy side is fixed in Hookshot (install lock, staged swap).
 
 ### Added
+- **Pre-Existing System Actions catalog, 4 vertical blueprints, and live Goal simulator (#7957)**:
+  - Added `Xophz_Compass_Xp_System_Actions` (`includes/automation/class-xophz-compass-xp-system-actions.php`), `Xophz_Compass_Xp_Goal_Evaluator` (`includes/automation/class-xophz-compass-xp-goal-evaluator.php`), `Xophz_Compass_Xp_Blueprint_Catalog` (`includes/automation/class-xophz-compass-xp-blueprint-catalog.php`), and `Xophz_Compass_Xp_Blueprints` (`includes/automation/class-xophz-compass-xp-blueprints.php`).
+  - Added `GET /wp-json/xp/v1/actions/catalog`, `DELETE /wp-json/xp/v1/actions/{id}`, `DELETE /wp-json/xp/v1/goals/{id}`, `POST /wp-json/xp/v1/goals/simulate`, `GET /wp-json/xp/v1/blueprints`, and `POST /wp-json/xp/v1/blueprints/{slug}/install` covering Retail Loyalty, Family & Home Chores, Workplace & Sales, and Fitness/Community verticals. Tests: `tests/goals-actions-verticals.test.mjs`.
 - **Universal Gamification OS catalog REST CRUD API (#7931)**:
   - Added `Xophz_Compass_Xp_Catalog_Rules` (`includes/catalog/class-xophz-compass-xp-catalog-rules.php`) and `Xophz_Compass_Xp_Catalog_Rest` (`includes/catalog/class-xophz-compass-xp-catalog-rest.php`) wired in `includes/class-xophz-compass-xp.php`.
   - Added REST CRUD, overview KPIs, task completion, GP reward redemption, badge granting, and audited member balance adjustments under `/wp-json/xp/v1/catalog/*` and `/wp-json/xp/v1/members*`, backing existing `xp_achievement`, `xp_accessory`, `xp_ability`, and `xp_badge` CPTs with zero data migration. Tests: `tests/catalog-rest.test.mjs`.

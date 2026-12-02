@@ -143,6 +143,12 @@ class Xophz_Compass_Xp_Actions {
     ));
 
     // Both responses carry action tokens, so they need the admin UI's capability, not edit_posts.
+    register_rest_route( 'xp/v1', '/actions/catalog', array(
+      'methods'  => WP_REST_Server::READABLE,
+      'callback' => array( $this, 'rest_get_actions_catalog' ),
+      'permission_callback' => array( $this, 'can_manage_actions' ),
+    ));
+
     register_rest_route( 'xp/v1', '/actions', array(
       'methods'  => WP_REST_Server::READABLE,
       'callback' => array( $this, 'rest_get_actions' ),
@@ -154,6 +160,29 @@ class Xophz_Compass_Xp_Actions {
       'callback' => array( $this, 'rest_save_action' ),
       'permission_callback' => array( $this, 'can_manage_actions' ),
     ));
+
+    register_rest_route( 'xp/v1', '/actions/(?P<id>\d+)', array(
+      'methods'  => WP_REST_Server::DELETABLE,
+      'callback' => array( $this, 'rest_delete_action' ),
+      'permission_callback' => array( $this, 'can_manage_actions' ),
+    ));
+  }
+
+  public function rest_get_actions_catalog() {
+    if ( class_exists( 'Xophz_Compass_Xp_System_Actions' ) ) {
+      return rest_ensure_response( Xophz_Compass_Xp_System_Actions::get_catalog() );
+    }
+    return rest_ensure_response( array( 'success' => false, 'system_actions' => [], 'custom_actions' => [], 'discovered_actions' => [] ) );
+  }
+
+  public function rest_delete_action( WP_REST_Request $request ) {
+    $id = (int) $request->get_param( 'id' );
+    $post = get_post( $id );
+    if ( ! $post || 'xp_action' !== $post->post_type ) {
+      return new WP_Error( 'not_found', 'Action not found', array( 'status' => 404 ) );
+    }
+    wp_delete_post( $id, true );
+    return rest_ensure_response( array( 'success' => true, 'deleted_id' => $id ) );
   }
 
   /**
@@ -201,11 +230,13 @@ class Xophz_Compass_Xp_Actions {
     
     $title = sanitize_text_field( $params['title'] ?? 'New Action' );
     $status = sanitize_text_field( $params['status'] ?? 'publish' );
-    $action_slug = sanitize_title( $params['action_slug'] ?? '' );
-    
-    if ( empty($action_slug) ) {
-      $action_slug = sanitize_title( $title );
+    $raw_slug = trim( (string) ( $params['action_slug'] ?? '' ) );
+    if ( '' === $raw_slug ) {
+      $raw_slug = $title;
     }
+    $action_slug = class_exists( 'Xophz_Compass_Xp_System_Actions' )
+      ? Xophz_Compass_Xp_System_Actions::sanitize_slug( $raw_slug )
+      : sanitize_title( $raw_slug );
 
     $post_data = array(
       'post_title'   => $title,

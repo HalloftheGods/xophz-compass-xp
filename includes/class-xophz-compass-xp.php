@@ -144,6 +144,10 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/triggers/class-xophz-compass-xp-referrals.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/catalog/class-xophz-compass-xp-catalog-rules.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/catalog/class-xophz-compass-xp-catalog-rest.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/automation/class-xophz-compass-xp-system-actions.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/automation/class-xophz-compass-xp-goal-evaluator.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/automation/class-xophz-compass-xp-blueprint-catalog.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/automation/class-xophz-compass-xp-blueprints.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-subscriptions.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-doit.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-pro.php';
@@ -219,6 +223,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     $this->define_class_hooks( 'Xophz_Compass_Xp_Triggers' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Referrals' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Catalog_Rest' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Blueprints' );
   } 
 
   public function define_class_hooks($class){

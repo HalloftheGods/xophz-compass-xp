@@ -292,6 +292,7 @@ class Xophz_Compass_Xp_Triggers {
     }
 
     do_action( 'xp_action_rule_awarded', $rule_slug, $user_id, $res );
+    do_action( 'xophz_compass_record_action', $rule_slug, $user_id, array_merge( $meta, [ 'rule_slug' => $rule_slug ] ) );
 
     return [
       'awarded'         => true,

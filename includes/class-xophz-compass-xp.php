@@ -139,6 +139,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/ledger/class-xophz-compass-xp-ledger.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'admin/class-xophz-compass-xp-settings.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/commerce/class-xophz-compass-xp-commerce-bridge.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/commerce/class-xophz-compass-xp-redemption.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/triggers/class-xophz-compass-xp-triggers.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/triggers/class-xophz-compass-xp-referrals.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-subscriptions.php';
@@ -212,6 +213,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     $this->define_class_hooks( 'Xophz_Compass_Xp_Town_Hall' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Ledger' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Commerce_Bridge' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Redemption' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Triggers' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Referrals' );
   } 

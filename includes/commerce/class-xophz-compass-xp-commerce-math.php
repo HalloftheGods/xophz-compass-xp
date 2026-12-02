@@ -17,6 +17,8 @@ class Xophz_Compass_Xp_Commerce_Math {
   const DEFAULT_XP_PER_DOLLAR         = 10;
   const DEFAULT_AP_PER_DOLLAR         = 1;
   const DEFAULT_AP_WINDOW_DAYS        = 30;
+  const DEFAULT_MIN_GP_TO_REDEEM      = 5000;
+  const DEFAULT_MAX_REDEEM_PERCENT    = 100.0;
 
   /**
    * Canonical defaults for commerce loyalty settings.
@@ -37,6 +39,9 @@ class Xophz_Compass_Xp_Commerce_Math {
       'clawback_on_refund'       => true,
       'clawback_on_cancel'       => true,
       'ap_boost_window_days'     => self::DEFAULT_AP_WINDOW_DAYS,
+      'redemption_enabled'       => true,
+      'min_gp_to_redeem'         => self::DEFAULT_MIN_GP_TO_REDEEM,
+      'max_order_redemption_percent' => self::DEFAULT_MAX_REDEEM_PERCENT,
       'boost_tiers'              => [
         [
           'label'            => 'Bronze Boost',
@@ -82,6 +87,8 @@ class Xophz_Compass_Xp_Commerce_Math {
     $xp_per_dollar = self::clamp_int( $merged['xp_per_dollar'] ?? self::DEFAULT_XP_PER_DOLLAR, 0, 10000 );
     $ap_per_dollar = self::clamp_int( $merged['ap_per_dollar'] ?? self::DEFAULT_AP_PER_DOLLAR, 0, 1000 );
     $window_days   = self::clamp_int( $merged['ap_boost_window_days'] ?? self::DEFAULT_AP_WINDOW_DAYS, 1, 365 );
+    $min_gp_redeem = self::clamp_int( $merged['min_gp_to_redeem'] ?? self::DEFAULT_MIN_GP_TO_REDEEM, 0, 10000000 );
+    $max_redeem_pc = self::clamp_float( $merged['max_order_redemption_percent'] ?? self::DEFAULT_MAX_REDEEM_PERCENT, 1.0, 100.0 );
 
     $raw_tiers = isset( $raw['boost_tiers'] ) && is_array( $raw['boost_tiers'] )
       ? $raw['boost_tiers']
@@ -101,8 +108,11 @@ class Xophz_Compass_Xp_Commerce_Math {
       'include_shipping'         => (bool) $merged['include_shipping'],
       'clawback_on_refund'       => (bool) $merged['clawback_on_refund'],
       'clawback_on_cancel'       => (bool) $merged['clawback_on_cancel'],
-      'ap_boost_window_days'     => $window_days,
-      'boost_tiers'              => $clean_tiers,
+      'ap_boost_window_days'         => $window_days,
+      'redemption_enabled'           => (bool) ( $merged['redemption_enabled'] ?? true ),
+      'min_gp_to_redeem'             => $min_gp_redeem,
+      'max_order_redemption_percent' => $max_redeem_pc,
+      'boost_tiers'                  => $clean_tiers,
     ];
   }
 
@@ -338,6 +348,125 @@ class Xophz_Compass_Xp_Commerce_Math {
       'xp' => max( 0, $orig_xp - $claw_xp ),
       'ap' => max( 0, $orig_ap - $claw_ap ),
     ];
+  }
+
+  /**
+   * Calculate exact cent-aligned GP redemption quote for an order subtotal.
+   * Never charges fractional leftover GP that does not yield a full cent of credit.
+   *
+   * @param int      $gp_balance           Customer's current GP balance (may be negative if in debt).
+   * @param int      $order_subtotal_minor Order subtotal in integer cents.
+   * @param int|null $requested_gp         Optional GP requested (null = max eligible).
+   * @param array    $settings             Commerce settings.
+   * @return array
+   */
+  public static function calculate_redemption_quote(
+    int $gp_balance,
+    int $order_subtotal_minor,
+    ?int $requested_gp,
+    array $settings
+  ): array {
+    $clean         = self::sanitize_commerce_settings( $settings );
+    $gp_per_dollar = self::gp_per_dollar_credit( $clean );
+    $available_gp  = max( 0, $gp_balance );
+    $min_gp        = (int) $clean['min_gp_to_redeem'];
+    $max_percent   = (float) $clean['max_order_redemption_percent'];
+
+    $base_result = [
+      'can_redeem'           => false,
+      'reason'               => 'ok',
+      'available_gp'         => $available_gp,
+      'gp_per_dollar_credit' => $gp_per_dollar,
+      'min_gp_to_redeem'     => $min_gp,
+      'max_credit_minor'     => 0,
+      'max_redeemable_gp'    => 0,
+      'gp_to_spend'          => 0,
+      'credit_minor'         => 0,
+    ];
+
+    if ( empty( $clean['redemption_enabled'] ) ) {
+      $base_result['reason'] = 'redemption_disabled';
+      return $base_result;
+    }
+
+    if ( $order_subtotal_minor <= 0 ) {
+      $base_result['reason'] = 'zero_order_subtotal';
+      return $base_result;
+    }
+
+    if ( $available_gp <= 0 || $available_gp < $min_gp ) {
+      $base_result['reason'] = 'insufficient_gp';
+      return $base_result;
+    }
+
+    $order_cap_minor  = (int) floor( $order_subtotal_minor * ( $max_percent / 100.0 ) );
+    $balance_minor    = self::gp_to_credit_minor( $available_gp, $clean );
+    $max_credit_minor = max( 0, min( $order_cap_minor, $balance_minor ) );
+
+    if ( $max_credit_minor <= 0 ) {
+      $base_result['reason'] = 'credit_below_one_cent';
+      return $base_result;
+    }
+
+    $max_redeemable_gp = min( $available_gp, (int) ceil( ( $max_credit_minor * $gp_per_dollar ) / 100 ) );
+    $target_gp         = null === $requested_gp ? $max_redeemable_gp : max( 0, min( $max_redeemable_gp, $requested_gp ) );
+
+    if ( $target_gp < $min_gp ) {
+      $base_result['max_credit_minor']  = $max_credit_minor;
+      $base_result['max_redeemable_gp'] = $max_redeemable_gp;
+      $base_result['reason']            = 'below_minimum_gp';
+      return $base_result;
+    }
+
+    $credit_minor = min( $max_credit_minor, self::gp_to_credit_minor( $target_gp, $clean ) );
+    if ( $credit_minor <= 0 ) {
+      $base_result['max_credit_minor']  = $max_credit_minor;
+      $base_result['max_redeemable_gp'] = $max_redeemable_gp;
+      $base_result['reason']            = 'credit_below_one_cent';
+      return $base_result;
+    }
+
+    // Exact GP needed for credit_minor cents so leftover GP is never burned
+    $exact_gp_to_spend = min( $available_gp, (int) ceil( ( $credit_minor * $gp_per_dollar ) / 100 ) );
+
+    return [
+      'can_redeem'           => true,
+      'reason'               => 'ok',
+      'available_gp'         => $available_gp,
+      'gp_per_dollar_credit' => $gp_per_dollar,
+      'min_gp_to_redeem'     => $min_gp,
+      'max_credit_minor'     => $max_credit_minor,
+      'max_redeemable_gp'    => $max_redeemable_gp,
+      'gp_to_spend'          => $exact_gp_to_spend,
+      'credit_minor'         => $credit_minor,
+    ];
+  }
+
+  /**
+   * Calculate proportional GP restoration when a redeemed order is refunded,
+   * capped so cumulative restorations never exceed original GP spent.
+   *
+   * @param int $refund_minor
+   * @param int $original_order_total_minor
+   * @param int $original_gp_spent
+   * @param int $already_restored_gp
+   * @return int
+   */
+  public static function calculate_redemption_restore(
+    int $refund_minor,
+    int $original_order_total_minor,
+    int $original_gp_spent,
+    int $already_restored_gp = 0
+  ): int {
+    $remaining = max( 0, $original_gp_spent - max( 0, $already_restored_gp ) );
+    if ( $remaining <= 0 || $refund_minor <= 0 ) {
+      return 0;
+    }
+    if ( $original_order_total_minor <= 0 || $refund_minor >= $original_order_total_minor ) {
+      return $remaining;
+    }
+    $ratio = min( 1.0, $refund_minor / $original_order_total_minor );
+    return min( $remaining, (int) round( $original_gp_spent * $ratio ) );
   }
 
   private static function clamp_int( $value, int $min, int $max ): int {

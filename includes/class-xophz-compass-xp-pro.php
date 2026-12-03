@@ -56,7 +56,7 @@ class Xophz_Compass_Xp_Pro {
 
     return [
       'monthly'  => [
-        'price'            => 4.99,
+        'price'            => 5.99,
         'mode'             => 'subscription',
         'interval'         => 'month',
         'trial_days'       => 7,
@@ -72,7 +72,7 @@ class Xophz_Compass_Xp_Pro {
         'on_sale'          => true,
       ],
       'lifetime' => [
-        'price'            => 79.00,
+        'price'            => 129.00,
         'mode'             => 'payment',
         'interval'         => null,
         'trial_days'       => 0,

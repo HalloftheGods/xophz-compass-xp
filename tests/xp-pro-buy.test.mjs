@@ -51,10 +51,10 @@ describe('XP Pro buy: resolver scope', () => {
 });
 
 describe('XP Pro buy: plans', () => {
-  it('monthly returns 4.99 subscription month with 7 trial days and the metadata', () => {
+  it('monthly returns 5.99 subscription month with 7 trial days and the metadata', () => {
     const res = resolve(['doitforthexp', 'monthly'], goodQuery());
     assert.strictEqual(res.handled, true);
-    assert.strictEqual(res.price, 4.99);
+    assert.strictEqual(res.price, 5.99);
     assert.strictEqual(res.mode, 'subscription');
     assert.strictEqual(res.interval, 'month');
     assert.strictEqual(res.trial_days, 7);
@@ -75,9 +75,9 @@ describe('XP Pro buy: plans', () => {
     assert.strictEqual(res.trial_days, 7);
   });
 
-  it('lifetime is 79 payment', () => {
+  it('lifetime is 129 payment', () => {
     const res = resolve(['doitforthexp', 'lifetime'], goodQuery());
-    assert.strictEqual(res.price, 79);
+    assert.strictEqual(res.price, 129);
     assert.strictEqual(res.mode, 'payment');
     assert.ok(!res.interval);
     assert.ok(!res.trial_days);
@@ -139,9 +139,9 @@ describe('XP Pro buy: catalog for Gatekeeper', () => {
       $pro = new Xophz_Compass_Xp_Pro( 'xophz-compass-xp', '1' );
       echo json_encode( $pro->provide_plans( [] ) );`);
     assert.deepStrictEqual(Object.keys(res), ['monthly', 'yearly', 'lifetime']);
-    assert.deepStrictEqual(res.monthly, { price: 4.99, mode: 'subscription', interval: 'month', trial_days: 7, store_product_id: 'xp_pro_monthly', on_sale: true });
+    assert.deepStrictEqual(res.monthly, { price: 5.99, mode: 'subscription', interval: 'month', trial_days: 7, store_product_id: 'xp_pro_monthly', on_sale: true });
     assert.deepStrictEqual(res.yearly, { price: 39.99, mode: 'subscription', interval: 'year', trial_days: 7, store_product_id: 'xp_pro_yearly', on_sale: true });
-    assert.deepStrictEqual(res.lifetime, { price: 79, mode: 'payment', interval: null, trial_days: 0, store_product_id: 'xp_pro_lifetime', on_sale: true });
+    assert.deepStrictEqual(res.lifetime, { price: 129, mode: 'payment', interval: null, trial_days: 0, store_product_id: 'xp_pro_lifetime', on_sale: true });
   });
 
   it('get_plans reports lifetime on_sale from its argument', () => {

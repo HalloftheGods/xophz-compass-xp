@@ -10,7 +10,7 @@
  * Routes (xp/v1):
  *   GET    /sprints/{id}/invites          lead: active invites
  *   POST   /sprints/{id}/invites          lead: { role, max_uses (0 = unlimited), expires_in_days }
- *   DELETE /sprints/{id}/invites/{token}  lead: revoke
+ *   POST   /sprints/{id}/invites/{token}/revoke  lead: revoke (POST: the app's REST client has no DELETE)
  *   GET    /invites/{token}               anyone: preview (Sprint title, Realm, role, inviter)
  *   POST   /invites/{token}/redeem        logged in: join
  *
@@ -57,8 +57,8 @@ class Xophz_Compass_Xp_Sprints_Invites {
       ),
     ) );
 
-    register_rest_route( self::REST_NAMESPACE, "/sprints/{$id}/invites/{$token}", array(
-      'methods'             => 'DELETE',
+    register_rest_route( self::REST_NAMESPACE, "/sprints/{$id}/invites/{$token}/revoke", array(
+      'methods'             => 'POST',
       'callback'            => array( $this, 'rest_revoke' ),
       'permission_callback' => $logged_in,
     ) );

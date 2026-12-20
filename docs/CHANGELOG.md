@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+- **Hall of the Gods Sprints are isolated by roster role (#8055)**: every `xp/v1/sprints/*` route only checked that the caller was logged in, so anyone could read any Sprint by id, add themselves as lead (`/members`), verify quests to award themselves XP, edit, sign or keep the ledger of any Sprint, and pick their own role on a summon link. `Xophz_Compass_Xp_Sprints_Access` (`includes/sprints/class-xophz-compass-xp-sprints-access.php`) now resolves the caller's role from `hog_sprint_members` (the Realm owner and site admins act as lead) and answers strangers 404. Roles: lead edits, manages members, saves blueprints and mints invites; lead and member add quests; the lead or the quest's assignee verifies; lead and client guest sign and keep the ledger; any role reads and checks in. Quest assignees must be on the roster, and `invite_code` is returned to leads only. Tests: `tests/sprint-access-invites.test.mjs`.
+
+### Added (sprints)
+- **Role-scoped Summon invites (#8055)**: `Xophz_Compass_Xp_Sprints_Invites` and a `hog_sprint_invites` table (sprints schema v3). A lead mints a token bound to one Sprint and one role, with a use cap (0 = unlimited, max 100) and an expiry (1 to 90 days, default 7). Routes: `GET|POST /xp/v1/sprints/{id}/invites`, `POST /xp/v1/sprints/{id}/invites/{token}/revoke`, public `GET /xp/v1/invites/{token}` preview, `POST /xp/v1/invites/{token}/redeem`. Uses are claimed with one conditional UPDATE so a single-use link admits one person; redeeming when already on the roster consumes nothing and changes no role. `POST /xp/v1/sprints/summon/{code}` takes tokens too and ignores any requested role; a legacy `invite_code` grants member only. Fires `xophz_hog_sprint_summoned( $sprint_id, $user_id, $role )` on join.
+
 ### Fixed
 - **Goals & Actions automation engine repairs (#7957)**:
   - Fixed `Xophz_Compass_Xp_Goals::register_dynamic_hooks()` reading `_xp_goal_config` instead of `_goal_config` so native `wp_hook` goals (such as `user_register`, `wp_login`, and WooCommerce/Bazaar order hooks) attach and resolve target user IDs reliably.

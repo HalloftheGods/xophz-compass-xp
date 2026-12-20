@@ -69,7 +69,7 @@ const out = runWp(`
   $inv2 = $call( $lead, 'POST', "/xp/v1/sprints/$sid/invites", array( 'role' => 'member', 'max_uses' => 0 ) );
   $tok2 = $inv2['data']['token'];
   $res['active_count'] = count( $call( $lead, 'GET', "/xp/v1/sprints/$sid/invites" )['data']['invites'] );
-  $res['revoke'] = $call( $lead, 'DELETE', "/xp/v1/sprints/$sid/invites/$tok2" )['status'];
+  $res['revoke'] = $call( $lead, 'POST', "/xp/v1/sprints/$sid/invites/$tok2/revoke" )['status'];
   $res['after_revoke'] = $call( $out, 'POST', "/xp/v1/invites/$tok2/redeem" )['data']['code'] ?? '';
 
   $wpdb->delete( $t['sprint_invites'], array( 'sprint_id' => $sid ) );

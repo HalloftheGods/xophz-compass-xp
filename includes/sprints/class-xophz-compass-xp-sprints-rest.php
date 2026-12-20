@@ -198,11 +198,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
   }
 
   public function rest_get_sprint( WP_REST_Request $request ) {
-    $row = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( (string) $request->get_param( 'id' ) );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access = Xophz_Compass_Xp_Sprints_Access::require_role( (string) $request->get_param( 'id' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
-    return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, get_current_user_id() ) );
+    return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $access['row'], get_current_user_id() ) );
   }
 
   /** A published party post whose leader (post author) is the user. */
@@ -317,9 +317,9 @@ class Xophz_Compass_Xp_Sprints_Rest {
     global $wpdb;
     $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $sprint_id = (string) $request->get_param( 'id' );
-    $row       = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
 
     $params  = $request->get_json_params() ?: $request->get_params();
@@ -357,10 +357,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
 
   public function rest_save_blueprint( WP_REST_Request $request ) {
     $sprint_id = (string) $request->get_param( 'id' );
-    $row       = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
+    $row = $access['row'];
 
     $hydrated = Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, get_current_user_id() );
     $params   = $request->get_json_params() ?: $request->get_params();
@@ -396,9 +397,9 @@ class Xophz_Compass_Xp_Sprints_Rest {
     global $wpdb;
     $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $sprint_id = (string) $request->get_param( 'id' );
-    $row       = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead', 'client_guest' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
 
     $now = current_time( 'mysql' );
@@ -417,35 +418,25 @@ class Xophz_Compass_Xp_Sprints_Rest {
     return rest_ensure_response( $hydrated );
   }
 
+  /**
+   * Join a Sprint from a summon link. The code is either a role-scoped invite token (see
+   * Xophz_Compass_Xp_Sprints_Invites) or a Sprint's legacy invite_code, which only ever grants
+   * member. The role always comes from the server, never from the request.
+   */
   public function rest_summon_by_code( WP_REST_Request $request ) {
-    global $wpdb;
-    $t       = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $code    = (string) $request->get_param( 'code' );
     $user_id = get_current_user_id();
-    $row     = Xophz_Compass_Xp_Sprints_Store::get_sprint_by_invite_code( $code );
 
+    if ( Xophz_Compass_Xp_Sprints_Invites::get_invite( $code ) ) {
+      return Xophz_Compass_Xp_Sprints_Invites::redeem( $code, $user_id );
+    }
+
+    $row = Xophz_Compass_Xp_Sprints_Store::get_sprint_by_invite_code( $code );
     if ( ! $row ) {
       return new WP_Error( 'invalid_code', 'Summon link code not found.', array( 'status' => 404 ) );
     }
 
-    $params = $request->get_json_params() ?: $request->get_params();
-    $role   = Xophz_Compass_Xp_Sprints_Store::sanitize_member_role( (string) ( $params['role'] ?? 'member' ) );
-
-    $wpdb->replace(
-      $t['sprint_members'],
-      array(
-        'sprint_id'            => $row['id'],
-        'user_id'              => $user_id,
-        'role'                 => $role,
-        'payout_split_percent' => 0,
-        'joined_at'            => current_time( 'mysql' ),
-      ),
-      array( '%s', '%d', '%s', '%d', '%s' )
-    );
-
-    // Viral loop: every summoned guest automatically receives a free personal Realm.
-    Xophz_Compass_Xp_Sprints_Store::ensure_personal_realm( $user_id );
-
+    Xophz_Compass_Xp_Sprints_Invites::join( $row, $user_id, 'member' );
     return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id ) );
   }
 
@@ -453,10 +444,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
     global $wpdb;
     $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $sprint_id = (string) $request->get_param( 'id' );
-    $row       = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
+    $row = $access['row'];
 
     $params  = $request->get_json_params() ?: $request->get_params();
     $user_id = (int) ( $params['user_id'] ?? 0 );
@@ -483,10 +475,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
     global $wpdb;
     $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $sprint_id = (string) $request->get_param( 'id' );
-    $row       = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead', 'member' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
+    $row = $access['row'];
 
     $params = $request->get_json_params() ?: $request->get_params();
     $title  = sanitize_text_field( (string) ( $params['title'] ?? '' ) );
@@ -495,6 +488,9 @@ class Xophz_Compass_Xp_Sprints_Rest {
     }
 
     $assignee_id = (int) ( $params['assignee_id'] ?? get_current_user_id() );
+    if ( $assignee_id > 0 && ! Xophz_Compass_Xp_Sprints_Access::is_member( $sprint_id, $assignee_id ) ) {
+      return new WP_Error( 'invalid_assignee', 'A Quest can only be assigned to someone in this Sprint.', array( 'status' => 400 ) );
+    }
     $ap_cost     = max( 0, (int) ( $params['ap_cost'] ?? 10 ) );
     $sort_order  = (int) $wpdb->get_var(
       $wpdb->prepare( "SELECT COUNT(*) FROM {$t['quests']} WHERE sprint_id = %s", $sprint_id )
@@ -537,10 +533,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
     $quest_id  = (string) $request->get_param( 'qid' );
     $user_id   = get_current_user_id();
 
-    $row = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead', 'member' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
+    $row = $access['row'];
 
     $quest = $wpdb->get_row(
       $wpdb->prepare( "SELECT * FROM {$t['quests']} WHERE id = %s AND sprint_id = %s", $quest_id, $sprint_id ),
@@ -548,6 +545,9 @@ class Xophz_Compass_Xp_Sprints_Rest {
     );
     if ( ! $quest ) {
       return new WP_Error( 'quest_not_found', 'Quest not found.', array( 'status' => 404 ) );
+    }
+    if ( 'lead' !== $access['role'] && (int) $quest['assignee_id'] !== $user_id ) {
+      return new WP_Error( 'forbidden', 'Only the lead or the assignee can verify this Quest.', array( 'status' => 403 ) );
     }
 
     $params          = $request->get_json_params() ?: $request->get_params();
@@ -595,10 +595,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
     $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $sprint_id = (string) $request->get_param( 'id' );
     $user_id   = get_current_user_id();
-    $row       = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead', 'client_guest' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
+    $row = $access['row'];
 
     $hydrated = Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id );
     if ( empty( $hydrated['can_view_ledger'] ) ) {
@@ -635,10 +636,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
     $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $sprint_id = (string) $request->get_param( 'id' );
     $user_id   = get_current_user_id();
-    $row       = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    if ( ! $row ) {
-      return new WP_Error( 'not_found', 'Sprint not found.', array( 'status' => 404 ) );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id );
+    if ( is_wp_error( $access ) ) {
+      return $access;
     }
+    $row = $access['row'];
 
     $params = $request->get_json_params() ?: $request->get_params();
     $note   = sanitize_textarea_field( (string) ( $params['note'] ?? '' ) );

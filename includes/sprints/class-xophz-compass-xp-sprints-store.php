@@ -415,6 +415,10 @@ class Xophz_Compass_Xp_Sprints_Store {
     );
     $checkins = array_map( array( __CLASS__, 'format_checkin' ), is_array( $checkin_rows ) ? $checkin_rows : array() );
 
+    // Callers gate on membership first; a stranger who still reaches here is shown as a guest.
+    $resolved_role = $viewer_role
+      ?? ( ( $is_realm_owner || current_user_can( 'manage_options' ) ) ? 'lead' : 'client_guest' );
+
     $progress_percent = count( $quests ) > 0
       ? (int) round( ( $verified / count( $quests ) ) * 100 )
       : 0;
@@ -432,13 +436,13 @@ class Xophz_Compass_Xp_Sprints_Store {
       'budget_cents'     => $can_view_ledger ? (int) $row['budget_cents'] : 0,
       'deposit_percent'  => (int) $row['deposit_percent'],
       'client_signed_at' => $row['client_signed_at'] ?: null,
-      'invite_code'      => (string) $row['invite_code'],
+      'invite_code'      => $resolved_role === 'lead' ? (string) $row['invite_code'] : '',
       'qb_deal_id'       => (int) ( $row['qb_deal_id'] ?? 0 ),
       'qb_contact_id'    => (int) ( $row['qb_contact_id'] ?? 0 ),
       'party_id'         => (int) ( $row['party_id'] ?? 0 ),
       'created_at'       => (string) $row['created_at'],
       'can_view_ledger'  => $can_view_ledger,
-      'viewer_role'      => $viewer_role ?? ( $is_realm_owner ? 'lead' : 'member' ),
+      'viewer_role'      => $resolved_role,
       'xp_earned'        => $xp_earned,
       'xp_total'         => $xp_total,
       'quests_verified'  => $verified,

@@ -2,7 +2,7 @@
 
 /**
  * Unified database schema for Hall of the Gods (HOG) Sprints:
- * realms, blueprints, sprints, sprint_members, quests, sprint_ledger, sprint_checkins.
+ * realms, blueprints, sprints, sprint_members, sprint_invites, quests, sprint_ledger, sprint_checkins.
  *
  * @package    Xophz_Compass_Xp
  * @subpackage Xophz_Compass_Xp/includes/sprints
@@ -10,7 +10,7 @@
 
 class Xophz_Compass_Xp_Sprints_Schema {
 
-  const VERSION = '2';
+  const VERSION = '3';
   const OPTION  = 'hog_sprints_db_version';
 
   private $plugin_name;
@@ -34,6 +34,7 @@ class Xophz_Compass_Xp_Sprints_Schema {
       'blueprints'      => "{$p}hog_blueprints",
       'sprints'         => "{$p}hog_sprints",
       'sprint_members'  => "{$p}hog_sprint_members",
+      'sprint_invites'  => "{$p}hog_sprint_invites",
       'quests'          => "{$p}hog_quests",
       'sprint_ledger'   => "{$p}hog_sprint_ledger",
       'sprint_checkins' => "{$p}hog_sprint_checkins",
@@ -105,6 +106,20 @@ class Xophz_Compass_Xp_Sprints_Schema {
   joined_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY  (sprint_id, user_id),
   KEY user_id (user_id)
+) {$charset};",
+
+      $t['sprint_invites'] => "CREATE TABLE {$t['sprint_invites']} (
+  token varchar(64) NOT NULL,
+  sprint_id char(36) NOT NULL,
+  role varchar(24) NOT NULL DEFAULT 'member',
+  max_uses int(11) NOT NULL DEFAULT 1,
+  uses int(11) NOT NULL DEFAULT 0,
+  expires_at datetime DEFAULT NULL,
+  revoked_at datetime DEFAULT NULL,
+  created_by bigint(20) unsigned NOT NULL,
+  created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY  (token),
+  KEY sprint_id (sprint_id)
 ) {$charset};",
 
       $t['quests'] => "CREATE TABLE {$t['quests']} (

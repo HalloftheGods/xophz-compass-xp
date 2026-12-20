@@ -652,6 +652,9 @@ class Xophz_Compass_Xp_Parties {
     }
     if ( ! empty( $skills ) ) {
       update_user_meta( $user_id, '_hall_character_skills', $skills );
+      if ( class_exists( 'Xophz_Compass_Xp_Skills_Rest' ) ) {
+        Xophz_Compass_Xp_Skills_Rest::record_user_skills( $skills );
+      }
     }
 
     $already_onboarded = (bool) get_user_meta( $user_id, '_hall_character_onboarded', true );

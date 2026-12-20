@@ -162,6 +162,13 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/family/class-xophz-compass-xp-family-records.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/family/class-xophz-compass-xp-family-rest.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-town-hall.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/leaderboard/class-xophz-compass-xp-leaderboard.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/parties/class-xophz-compass-xp-party-sessions.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/parties/class-xophz-compass-xp-parties.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-schema.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-store.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-questsbook-bridge.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-rest.php';
 
     /**
     * The class responsible for defining all actions that occur in the public-facing
@@ -224,6 +231,11 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     $this->define_class_hooks( 'Xophz_Compass_Xp_Referrals' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Catalog_Rest' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Blueprints' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Leaderboard' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Parties' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Schema' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Questsbook_Bridge' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Rest' );
   } 
 
   public function define_class_hooks($class){

@@ -10,7 +10,7 @@
 
 class Xophz_Compass_Xp_Sprints_Schema {
 
-  const VERSION = '1';
+  const VERSION = '2';
   const OPTION  = 'hog_sprints_db_version';
 
   private $plugin_name;
@@ -88,11 +88,13 @@ class Xophz_Compass_Xp_Sprints_Schema {
   invite_code varchar(32) NOT NULL,
   qb_deal_id bigint(20) unsigned DEFAULT 0,
   qb_contact_id bigint(20) unsigned DEFAULT 0,
+  party_id bigint(20) unsigned NOT NULL DEFAULT 0,
   created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY  (id),
   UNIQUE KEY invite_code (invite_code),
   KEY realm_id (realm_id),
-  KEY status (status)
+  KEY status (status),
+  KEY party_id (party_id)
 ) {$charset};",
 
       $t['sprint_members'] => "CREATE TABLE {$t['sprint_members']} (

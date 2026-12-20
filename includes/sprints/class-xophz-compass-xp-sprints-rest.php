@@ -205,6 +205,15 @@ class Xophz_Compass_Xp_Sprints_Rest {
     return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, get_current_user_id() ) );
   }
 
+  /** A published party post whose leader (post author) is the user. */
+  private static function user_leads_party( int $party_id, int $user_id ): bool {
+    $post = get_post( $party_id );
+    return $post
+      && Xophz_Compass_Xp_Parties::CPT === $post->post_type
+      && 'publish' === $post->post_status
+      && (int) $post->post_author === $user_id;
+  }
+
   public function rest_create_sprint( WP_REST_Request $request ) {
     global $wpdb;
     $t       = Xophz_Compass_Xp_Sprints_Schema::table_names();
@@ -231,6 +240,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
       ? max( 0, (int) $params['budget_cents'] )
       : ( $blueprint ? (int) $blueprint['suggested_price_cents'] : 0 );
 
+    $party_id = max( 0, (int) ( $params['party_id'] ?? 0 ) );
+    if ( $party_id > 0 && ! self::user_leads_party( $party_id, $user_id ) ) {
+      return new WP_Error( 'xp_forge_party_forbidden', 'You can only link a sprint to a party you lead.', array( 'status' => 403 ) );
+    }
+
     $wpdb->insert(
       $t['sprints'],
       array(
@@ -247,9 +261,10 @@ class Xophz_Compass_Xp_Sprints_Rest {
         'invite_code'     => Xophz_Compass_Xp_Sprints_Store::generate_invite_code(),
         'qb_deal_id'      => max( 0, (int) ( $params['qb_deal_id'] ?? 0 ) ),
         'qb_contact_id'   => max( 0, (int) ( $params['qb_contact_id'] ?? 0 ) ),
+        'party_id'        => $party_id,
         'created_at'      => current_time( 'mysql' ),
       ),
-      array( '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%s', '%d', '%d', '%s' )
+      array( '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%s', '%d', '%d', '%d', '%s' )
     );
 
     $wpdb->insert(

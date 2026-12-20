@@ -11,7 +11,7 @@ class Xophz_Compass_Xp_Party_Sessions {
   const META_EVENTS      = '_hall_party_events';
   const META_MATCHES     = '_hall_party_matches';
 
-  const ARCHETYPES = array( 'gaming', 'academic', 'builder' );
+  const ARCHETYPES = array( 'gaming', 'academic', 'builder', 'organization', 'family', 'company' );
   const RSVP_STATES = array( 'going', 'maybe', 'out' );
 
   public static function sanitize_archetype( string $raw ): string {

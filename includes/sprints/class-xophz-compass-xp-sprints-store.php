@@ -435,6 +435,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       'invite_code'      => (string) $row['invite_code'],
       'qb_deal_id'       => (int) ( $row['qb_deal_id'] ?? 0 ),
       'qb_contact_id'    => (int) ( $row['qb_contact_id'] ?? 0 ),
+      'party_id'         => (int) ( $row['party_id'] ?? 0 ),
       'created_at'       => (string) $row['created_at'],
       'can_view_ledger'  => $can_view_ledger,
       'viewer_role'      => $viewer_role ?? ( $is_realm_owner ? 'lead' : 'member' ),

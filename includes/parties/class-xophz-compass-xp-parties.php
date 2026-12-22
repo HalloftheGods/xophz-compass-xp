@@ -799,7 +799,7 @@ class Xophz_Compass_Xp_Parties {
     $user = get_userdata( $uid );
     return array(
       'user_id'   => $uid,
-      'name'      => $user ? (string) $user->display_name : 'Unknown',
+      'name'      => $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Unknown',
       'avatar'    => $user ? (string) get_avatar_url( $uid, array( 'size' => 64 ) ) : '',
       'role'      => (string) ( $member['role'] ?? 'Builder' ),
       'joined_at' => (string) ( $member['joined_at'] ?? '' ),
@@ -812,7 +812,7 @@ class Xophz_Compass_Xp_Parties {
     return array(
       'id'      => (string) ( $checkin['id'] ?? '' ),
       'user_id' => $uid,
-      'name'    => $user ? (string) $user->display_name : 'Unknown',
+      'name'    => $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Unknown',
       'avatar'  => $user ? (string) get_avatar_url( $uid, array( 'size' => 48 ) ) : '',
       'note'    => (string) ( $checkin['note'] ?? '' ),
       'date'    => (string) ( $checkin['date'] ?? '' ),

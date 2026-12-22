@@ -312,7 +312,7 @@ class Xophz_Compass_Xp_Sprints_Invites {
         'realm_name'   => $realm ? (string) $realm['name'] : '',
         'ui_mode'      => $realm ? (string) $realm['ui_mode'] : 'tactical',
         'role'         => (string) $invite['role'],
-        'inviter_name' => $inviter ? (string) $inviter->display_name : '',
+        'inviter_name' => $inviter ? Xophz_Compass_Xp_Public_Name::for_user( $inviter ) : '',
         'expires_at'   => $invite['expires_at'] ? (string) $invite['expires_at'] : null,
       )
     );

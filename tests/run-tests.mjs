@@ -23,6 +23,7 @@ import './triggers-referrals.test.mjs';
 import './catalog-rest.test.mjs';
 import './goals-actions-verticals.test.mjs';
 import './forge-party-link.test.mjs';
+import './public-name.test.mjs';
 
 const results = await harness.run();
 if (results.failed > 0) {

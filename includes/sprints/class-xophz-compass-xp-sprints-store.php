@@ -135,8 +135,8 @@ class Xophz_Compass_Xp_Sprints_Store {
     }
 
     $user = get_userdata( $user_id );
-    $name = $user && ! empty( $user->display_name )
-      ? $user->display_name . ' Realm'
+    $name = $user
+      ? Xophz_Compass_Xp_Public_Name::for_user( $user ) . ' Realm'
       : 'Personal Realm';
 
     return self::create_realm(
@@ -489,7 +489,7 @@ class Xophz_Compass_Xp_Sprints_Store {
   private static function format_member( array $row ): array {
     $uid      = (int) $row['user_id'];
     $user     = get_userdata( $uid );
-    $name     = $user && ! empty( $user->display_name ) ? $user->display_name : 'Member #' . $uid;
+    $name     = $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Member #' . $uid;
     $initials = strtoupper( substr( preg_replace( '/[^A-Za-z0-9]/', '', $name ), 0, 2 ) ?: 'MG' );
     $ap_used  = self::get_user_weekly_ap( $uid );
 
@@ -544,7 +544,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       'id'         => (string) $row['id'],
       'sprint_id'  => (string) $row['sprint_id'],
       'user_id'    => $uid,
-      'author'     => $user && ! empty( $user->display_name ) ? $user->display_name : 'Member #' . $uid,
+      'author'     => $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Member #' . $uid,
       'note'       => (string) $row['note'],
       'xp_awarded' => (int) $row['xp_awarded'],
       'created_at' => (string) $row['created_at'],

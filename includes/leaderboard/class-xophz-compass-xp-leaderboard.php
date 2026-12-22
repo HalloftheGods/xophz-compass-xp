@@ -240,7 +240,7 @@ class Xophz_Compass_Xp_Leaderboard {
 
     return array(
       'user_id'         => $user_id,
-      'slug'            => (string) $user->user_nicename,
+      'slug'            => Xophz_Compass_Xp_Public_Handle::for_user( $user ),
       'display_name'    => Xophz_Compass_Xp_Public_Name::for_user( $user ),
       'avatar'          => (string) get_avatar_url( $user_id, array( 'size' => 96 ) ),
       'level'           => $level,

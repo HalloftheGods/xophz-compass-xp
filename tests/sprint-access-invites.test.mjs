@@ -68,7 +68,7 @@ describe('Sprint isolation', () => {
     assert.strictEqual(out.out_invite, 404);
   });
   it('gates writes by role', () => {
-    assert.strictEqual(out.member_verify_others, 403, 'member cannot verify a quest assigned to someone else');
+    assert.strictEqual(out.member_verify_others, 409, 'member cannot verify a quest its assignee has not submitted');
     assert.strictEqual(out.member_update, 403);
     assert.strictEqual(out.guest_add_quest, 403, 'client guest cannot add quests');
     assert.strictEqual(out.lead_assign_outsider, 400, 'assignee must be on the roster');

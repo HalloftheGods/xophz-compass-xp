@@ -26,6 +26,7 @@ import './forge-party-link.test.mjs';
 import './sprint-access-invites.test.mjs';
 import './sprint-access-gaps.test.mjs';
 import './hog-rewards.test.mjs';
+import './quest-acceptance.test.mjs';
 import './public-name.test.mjs';
 import './public-handle.test.mjs';
 

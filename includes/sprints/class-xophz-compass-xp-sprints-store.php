@@ -45,7 +45,7 @@ class Xophz_Compass_Xp_Sprints_Store {
   }
 
   public static function sanitize_quest_status( string $status ): string {
-    $allowed = array( 'open', 'in_progress', 'verified' );
+    $allowed = array( 'open', 'in_progress', 'submitted', 'verified' );
     return in_array( $status, $allowed, true ) ? $status : 'open';
   }
 
@@ -108,7 +108,7 @@ class Xophz_Compass_Xp_Sprints_Store {
          FROM {$t['quests']} q
          INNER JOIN {$t['sprints']} s ON s.id = q.sprint_id
          WHERE q.assignee_id = %d
-           AND q.status IN ('open', 'in_progress')
+           AND q.status IN ('open', 'in_progress', 'submitted')
            AND s.status IN ('draft', 'active')",
         $user_id
       )
@@ -375,6 +375,10 @@ class Xophz_Compass_Xp_Sprints_Store {
       $members[] = self::format_member( $m );
     }
 
+    // Callers gate on membership first; a stranger who still reaches here is shown as a guest.
+    $resolved_role = $viewer_role
+      ?? ( ( $is_realm_owner || current_user_can( 'manage_options' ) ) ? 'lead' : 'client_guest' );
+
     $quest_rows = $wpdb->get_results(
       $wpdb->prepare( "SELECT * FROM {$t['quests']} WHERE sprint_id = %s ORDER BY sort_order ASC, created_at ASC", $sprint_id ),
       ARRAY_A
@@ -387,11 +391,11 @@ class Xophz_Compass_Xp_Sprints_Store {
     $verified    = 0;
 
     foreach ( is_array( $quest_rows ) ? $quest_rows : array() as $q ) {
-      $formatted = self::format_quest( $q );
+      $formatted = self::format_quest( $q, $viewer_id, $resolved_role );
       $quests[]  = $formatted;
       $xp_total += $formatted['xp_value'];
       if ( $formatted['status'] === 'verified' ) {
-        $xp_earned += $formatted['xp_value'];
+        $xp_earned += $formatted['self_accepted'] ? 0 : $formatted['xp_value'];
         $verified++;
       }
       if ( $formatted['vault_asset_url'] !== '' ) {
@@ -429,10 +433,6 @@ class Xophz_Compass_Xp_Sprints_Store {
       ARRAY_A
     );
     $checkins = array_map( array( __CLASS__, 'format_checkin' ), is_array( $checkin_rows ) ? $checkin_rows : array() );
-
-    // Callers gate on membership first; a stranger who still reaches here is shown as a guest.
-    $resolved_role = $viewer_role
-      ?? ( ( $is_realm_owner || current_user_can( 'manage_options' ) ) ? 'lead' : 'client_guest' );
 
     $progress_percent = count( $quests ) > 0
       ? (int) round( ( $verified / count( $quests ) ) * 100 )
@@ -522,7 +522,7 @@ class Xophz_Compass_Xp_Sprints_Store {
     );
   }
 
-  private static function format_quest( array $row ): array {
+  private static function format_quest( array $row, int $viewer_id, string $viewer_role ): array {
     return array(
       'id'                      => (string) $row['id'],
       'sprint_id'               => (string) $row['sprint_id'],
@@ -534,6 +534,11 @@ class Xophz_Compass_Xp_Sprints_Store {
       'status'                  => (string) $row['status'],
       'triggers_payout_percent' => (int) $row['triggers_payout_percent'],
       'vault_asset_url'         => (string) ( $row['vault_asset_url'] ?? '' ),
+      'submitted_by'            => (int) $row['submitted_by'],
+      'accepted_by'             => (int) $row['accepted_by'],
+      'sent_back_reason'        => (string) $row['sent_back_reason'],
+      'self_accepted'           => Xophz_Compass_Xp_Sprints_Access::is_self_accepted( $row ),
+      'can'                     => Xophz_Compass_Xp_Sprints_Access::quest_actions( $row, $viewer_id, $viewer_role ),
       'due_date'                => $row['due_date'] ?: null,
       'sort_order'              => (int) ( $row['sort_order'] ?? 0 ),
     );

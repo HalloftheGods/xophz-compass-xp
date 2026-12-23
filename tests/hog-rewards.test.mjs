@@ -52,7 +52,12 @@ const out = runWp(`${PHP_HELPERS}
     $wpdb->query( $wpdb->prepare( "UPDATE {$t['quests']} SET xp_value = 5000, ap_cost = 900" . ( isset( $old['size'] ) ? ", size = ''" : '' ) . ' WHERE id = %s', $old['id'] ) );
     $low = $add( array( 'title' => 'old low' ) );
     $wpdb->query( $wpdb->prepare( "UPDATE {$t['quests']} SET xp_value = 40, ap_cost = 5" . ( isset( $low['size'] ) ? ", size = ''" : '' ) . ' WHERE id = %s', $low['id'] ) );
-    $verify = function ( $id ) use ( $call, $lead, $sid ) { return $call( $lead, 'POST', "/xp/v1/sprints/{$sid}/quests/{$id}/verify", array() )['status']; };
+    $mate = $person( 'mate' );
+    $call( $lead, 'POST', "/xp/v1/sprints/{$sid}/members", array( 'user_id' => $mate, 'role' => 'member' ) );
+    $verify = function ( $id ) use ( $call, $lead, $mate, $sid ) {
+      $call( $lead, 'POST', "/xp/v1/sprints/{$sid}/quests/{$id}/submit", array() );
+      return $call( $mate, 'POST', "/xp/v1/sprints/{$sid}/quests/{$id}/accept", array() )['status'];
+    };
     // What the hook tells listeners (the CRM log) was paid, which the limit can lower.
     $told = array();
     add_action( 'xophz_hog_quest_verified', function ( $q ) use ( &$told ) { $told[] = $q['xp_paid'] ?? null; } );
@@ -175,7 +180,7 @@ describe('Quest sizes', () => {
 
 describe('Quest payments', () => {
   it('pay an older Quest its own numbers, up to 300 XP and 35 AP, and stop at the daily limit', () => {
-    assert.deepStrictEqual(out.verify_status, [200, 200, 200, 200]);
+    assert.deepStrictEqual(out.verify_status, [200, 200, 200, 409]);
     assert.deepStrictEqual(out.verify_paid, [[300, 35], [40, 5], [260, 35]]);
   });
   it('tell listeners what was really paid', () => {

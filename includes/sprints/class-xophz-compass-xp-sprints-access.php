@@ -15,6 +15,9 @@ class Xophz_Compass_Xp_Sprints_Access {
 
   const ROLES = array( 'lead', 'member', 'client_guest' );
 
+  /** Quest statuses whose work can be submitted. */
+  const SUBMITTABLE = array( 'open', 'in_progress' );
+
   /**
    * The viewer's role on a Sprint, or null when they are not part of it.
    */
@@ -50,6 +53,37 @@ class Xophz_Compass_Xp_Sprints_Access {
     $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
     return (bool) $wpdb->get_var(
       $wpdb->prepare( "SELECT 1 FROM {$t['sprint_members']} WHERE sprint_id = %s AND user_id = %d", $sprint_id, $user_id )
+    );
+  }
+
+  /** Whether this is the user's own work, which they can never accept or send back themselves. */
+  public static function is_own_quest( array $quest, int $user_id ): bool {
+    return in_array( $user_id, array( (int) $quest['assignee_id'], (int) $quest['submitted_by'] ), true );
+  }
+
+  /** Whether the user does the work on a Quest: a lead or member who has it, or could take it. */
+  public static function works_on_quest( array $quest, int $user_id, string $role ): bool {
+    return in_array( $role, array( 'lead', 'member' ), true )
+      && in_array( (int) $quest['assignee_id'], array( 0, $user_id ), true );
+  }
+
+  /** Finished by the only person on the roster. False for Quests verified before this was recorded. */
+  public static function is_self_accepted( array $quest ): bool {
+    $accepted_by = (int) $quest['accepted_by'];
+    return 'verified' === $quest['status'] && $accepted_by > 0 && $accepted_by === (int) $quest['submitted_by'];
+  }
+
+  /**
+   * What the viewer can do with a Quest right now. The Quest routes apply the same rules.
+   *
+   * @return array{submit:bool, accept:bool, send_back:bool}
+   */
+  public static function quest_actions( array $quest, int $user_id, string $role ): array {
+    $can_review = 'submitted' === $quest['status'] && ! self::is_own_quest( $quest, $user_id );
+    return array(
+      'submit'    => in_array( $quest['status'], self::SUBMITTABLE, true ) && self::works_on_quest( $quest, $user_id, $role ),
+      'accept'    => $can_review,
+      'send_back' => $can_review,
     );
   }
 

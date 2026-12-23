@@ -63,7 +63,7 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
     if ( $assignee_id > 0 && ! Xophz_Compass_Xp_Sprints_Access::is_member( $sprint_id, $assignee_id ) ) {
       return new WP_Error( 'invalid_assignee', 'A Quest can only be assigned to someone in this Sprint.', array( 'status' => 400 ) );
     }
-    $ap_cost     = max( 0, (int) ( $params['ap_cost'] ?? 10 ) );
+    $reward      = Xophz_Compass_Xp_Hog_Rewards::quest_columns( (string) ( $params['size'] ?? '' ) );
     $sort_order  = (int) $wpdb->get_var(
       $wpdb->prepare( "SELECT COUNT(*) FROM {$t['quests']} WHERE sprint_id = %s", $sprint_id )
     );
@@ -75,15 +75,16 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
         'sprint_id'               => $sprint_id,
         'assignee_id'             => $assignee_id,
         'title'                   => $title,
-        'xp_value'                => max( 0, (int) ( $params['xp_value'] ?? 100 ) ),
-        'ap_cost'                 => $ap_cost,
+        'size'                    => $reward['size'],
+        'xp_value'                => $reward['xp_value'],
+        'ap_cost'                 => $reward['ap_cost'],
         'status'                  => 'open',
         'triggers_payout_percent' => max( 0, min( 100, (int) ( $params['triggers_payout_percent'] ?? 0 ) ) ),
         'due_date'                => ! empty( $params['due_date'] ) ? sanitize_text_field( (string) $params['due_date'] ) : null,
         'sort_order'              => $sort_order,
         'created_at'              => current_time( 'mysql' ),
       ),
-      array( '%s', '%s', '%d', '%s', '%d', '%d', '%s', '%d', '%s', '%d', '%s' )
+      array( '%s', '%s', '%d', '%s', '%s', '%d', '%d', '%s', '%d', '%s', '%d', '%s' )
     );
 
     $hydrated    = Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, get_current_user_id() );
@@ -137,19 +138,10 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
       array( '%s' )
     );
 
-    if ( ! $was_verified && class_exists( 'Xophz_Compass_Xp_Ledger' ) ) {
-      $awardee = (int) ( $quest['assignee_id'] ?: $user_id );
-      Xophz_Compass_Xp_Ledger::record(
-        array(
-          'user_id'         => $awardee,
-          'xp_delta'        => (int) $quest['xp_value'],
-          'ap_delta'        => (int) $quest['ap_cost'],
-          'source_type'     => 'hog_sprint_quest',
-          'source_id'       => $quest_id,
-          'idempotency_key' => 'hog_quest_verify_' . $quest_id,
-          'reason'          => 'Verified Quest: ' . $quest['title'],
-        )
-      );
+    if ( ! $was_verified ) {
+      $awardee          = (int) ( $quest['assignee_id'] ?: $user_id );
+      $paid             = Xophz_Compass_Xp_Hog_Rewards::pay_quest( $awardee, $quest_id, (string) $quest['size'], (string) $quest['title'], $quest );
+      $quest['xp_paid'] = $paid['paid_xp'];
     }
 
     $hydrated = Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id );

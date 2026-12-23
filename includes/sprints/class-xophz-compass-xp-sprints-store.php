@@ -528,6 +528,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       'sprint_id'               => (string) $row['sprint_id'],
       'assignee_id'             => (int) ( $row['assignee_id'] ?? 0 ),
       'title'                   => (string) $row['title'],
+      'size'                    => (string) ( $row['size'] ?? '' ),
       'xp_value'                => (int) $row['xp_value'],
       'ap_cost'                 => (int) $row['ap_cost'],
       'status'                  => (string) $row['status'],

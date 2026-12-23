@@ -101,7 +101,7 @@ class Xophz_Compass_Xp_Sprints_Questsbook_Bridge {
     self::append_crm_log(
       $contact_id,
       'hog_quest_verified',
-      sprintf( 'Milestone verified in %s: %s (+%d XP)%s', $sprint['title'], $quest['title'], (int) $quest['xp_value'], $vault_suffix ),
+      sprintf( 'Milestone verified in %s: %s (+%d XP)%s', $sprint['title'], $quest['title'], (int) ( $quest['xp_paid'] ?? $quest['xp_value'] ), $vault_suffix ),
       array(
         'sprint_id'       => $sprint['id'],
         'quest_id'        => $quest['id'],

@@ -10,7 +10,7 @@
 
 class Xophz_Compass_Xp_Sprints_Schema {
 
-  const VERSION = '3';
+  const VERSION = '4';
   const OPTION  = 'hog_sprints_db_version';
 
   private $plugin_name;
@@ -127,6 +127,7 @@ class Xophz_Compass_Xp_Sprints_Schema {
   sprint_id char(36) NOT NULL,
   assignee_id bigint(20) unsigned DEFAULT 0,
   title varchar(255) NOT NULL,
+  size varchar(12) NOT NULL DEFAULT '',
   xp_value int(11) NOT NULL DEFAULT 100,
   ap_cost int(11) NOT NULL DEFAULT 10,
   status varchar(24) NOT NULL DEFAULT 'open',

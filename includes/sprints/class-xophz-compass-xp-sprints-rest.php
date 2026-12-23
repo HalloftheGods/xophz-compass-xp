@@ -228,6 +228,8 @@ class Xophz_Compass_Xp_Sprints_Rest {
       if ( empty( $q['title'] ) ) {
         continue;
       }
+      $size   = null === $sent_quests ? Xophz_Compass_Xp_Hog_Rewards::template_size( $q ) : (string) ( $q['size'] ?? '' );
+      $reward = Xophz_Compass_Xp_Hog_Rewards::quest_columns( $size );
       $wpdb->insert(
         $t['quests'],
         array(
@@ -235,15 +237,16 @@ class Xophz_Compass_Xp_Sprints_Rest {
           'sprint_id'               => $sprint_id,
           'assignee_id'             => null === $sent_quests ? $user_id : (int) ( $q['assignee_id'] ?? $user_id ),
           'title'                   => sanitize_text_field( (string) $q['title'] ),
-          'xp_value'                => max( 0, (int) ( $q['xp_value'] ?? 100 ) ),
-          'ap_cost'                 => max( 0, (int) ( $q['ap_cost'] ?? 10 ) ),
+          'size'                    => $reward['size'],
+          'xp_value'                => $reward['xp_value'],
+          'ap_cost'                 => $reward['ap_cost'],
           'status'                  => 'open',
           'triggers_payout_percent' => max( 0, min( 100, (int) ( $q['triggers_payout_percent'] ?? 0 ) ) ),
           'due_date'                => ! empty( $q['due_date'] ) ? sanitize_text_field( (string) $q['due_date'] ) : null,
           'sort_order'              => (int) $index,
           'created_at'              => current_time( 'mysql' ),
         ),
-        array( '%s', '%s', '%d', '%s', '%d', '%d', '%s', '%d', '%s', '%d', '%s' )
+        array( '%s', '%s', '%d', '%s', '%s', '%d', '%d', '%s', '%d', '%s', '%d', '%s' )
       );
     }
 
@@ -309,11 +312,9 @@ class Xophz_Compass_Xp_Sprints_Rest {
 
     $template_quests = array();
     foreach ( $hydrated['quests'] as $q ) {
-      $template_quests[] = array(
-        'title'                   => $q['title'],
-        'xp_value'                => $q['xp_value'],
-        'ap_cost'                 => $q['ap_cost'],
-        'triggers_payout_percent' => $q['triggers_payout_percent'],
+      $template_quests[] = array_merge(
+        array( 'title' => $q['title'], 'triggers_payout_percent' => $q['triggers_payout_percent'] ),
+        Xophz_Compass_Xp_Hog_Rewards::quest_columns( Xophz_Compass_Xp_Hog_Rewards::template_size( $q ) )
       );
     }
 
@@ -429,7 +430,10 @@ class Xophz_Compass_Xp_Sprints_Rest {
       return new WP_Error( 'missing_note', 'Check-in update cannot be empty.', array( 'status' => 400 ) );
     }
 
+    // Every note is kept; only the first in this Sprint each site day pays.
     $checkin_id = Xophz_Compass_Xp_Sprints_Store::uuid();
+    $daily_key  = 'hog_checkin_' . $sprint_id . '_' . $user_id . '_' . current_time( 'Y-m-d' );
+    $paid       = Xophz_Compass_Xp_Hog_Rewards::pay( $user_id, 10, 0, 0, 'hog_sprint_checkin', $checkin_id, $daily_key, 'Fireside Check-in: ' . $row['title'] );
     $wpdb->insert(
       $t['sprint_checkins'],
       array(
@@ -437,25 +441,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
         'sprint_id'  => $sprint_id,
         'user_id'    => $user_id,
         'note'       => $note,
-        'xp_awarded' => 10,
+        'xp_awarded' => $paid['paid_xp'],
         'created_at' => current_time( 'mysql' ),
       ),
       array( '%s', '%s', '%d', '%s', '%d', '%s' )
     );
-
-    if ( class_exists( 'Xophz_Compass_Xp_Ledger' ) ) {
-      Xophz_Compass_Xp_Ledger::record(
-        array(
-          'user_id'         => $user_id,
-          'xp_delta'        => 10,
-          'ap_delta'        => 0,
-          'source_type'     => 'hog_sprint_checkin',
-          'source_id'       => $checkin_id,
-          'idempotency_key' => 'hog_checkin_' . $checkin_id,
-          'reason'          => 'Fireside Check-in: ' . $row['title'],
-        )
-      );
-    }
 
     return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id ) );
   }

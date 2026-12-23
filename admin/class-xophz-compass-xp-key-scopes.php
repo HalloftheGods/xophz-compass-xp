@@ -94,6 +94,7 @@ class Xophz_Compass_Xp_Key_Scopes {
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/quests/(?P<qid>[a-zA-Z0-9_-]+)/send-back' => array( 'POST' => self::WRITE ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/quests/(?P<qid>[a-zA-Z0-9_-]+)/verify' => array( 'POST' => self::WRITE ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/ledger' => array( 'POST' => self::BANK ),
+    '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/ledger/(?P<eid>[a-zA-Z0-9_-]+)/confirm' => array( 'POST' => self::BANK ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/checkin' => array( 'POST' => self::WRITE ),
   );
 

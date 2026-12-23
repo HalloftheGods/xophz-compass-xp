@@ -59,16 +59,23 @@ class Xophz_Compass_Xp_Sprints_Store {
     return in_array( $status, $allowed, true ) ? $status : 'pending';
   }
 
+  /** Entries still waiting for the other side are left out and summed in unconfirmed_cents. */
   public static function compute_ledger_summary( array $entries, int $budget_cents ): array {
     $gross_revenue     = 0;
     $total_expenses    = 0;
     $billable_expenses = 0;
     $party_payouts     = 0;
+    $unconfirmed       = 0;
 
     foreach ( $entries as $entry ) {
       $amount = (int) ( $entry['amount_cents'] ?? 0 );
       $type   = (string) ( $entry['entry_type'] ?? '' );
       $status = (string) ( $entry['status'] ?? 'pending' );
+
+      if ( 'awaiting' === ( $entry['confirmation'] ?? 'legacy' ) ) {
+        $unconfirmed += $amount;
+        continue;
+      }
 
       if ( $type === 'client_payment' && $status === 'paid' ) {
         $gross_revenue += $amount;
@@ -95,6 +102,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       'party_payouts_cents'     => $party_payouts,
       'net_profit_cents'        => $net_profit,
       'funded_percent'          => $funded_percent,
+      'unconfirmed_cents'       => $unconfirmed,
     );
   }
 
@@ -423,7 +431,7 @@ class Xophz_Compass_Xp_Sprints_Store {
         ARRAY_A
       );
       foreach ( is_array( $ledger_rows ) ? $ledger_rows : array() as $le ) {
-        $ledger_entries[] = self::format_ledger_entry( $le );
+        $ledger_entries[] = self::format_ledger_entry( $le, $viewer_id, $resolved_role );
       }
       $ledger_summary = self::compute_ledger_summary( $ledger_entries, (int) $row['budget_cents'] );
     }
@@ -501,10 +509,14 @@ class Xophz_Compass_Xp_Sprints_Store {
     );
   }
 
+  private static function public_name( int $user_id ): string {
+    $user = get_userdata( $user_id );
+    return $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Member #' . $user_id;
+  }
+
   private static function format_member( array $row ): array {
     $uid      = (int) $row['user_id'];
-    $user     = get_userdata( $uid );
-    $name     = $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Member #' . $uid;
+    $name     = self::public_name( $uid );
     $initials = strtoupper( substr( preg_replace( '/[^A-Za-z0-9]/', '', $name ), 0, 2 ) ?: 'MG' );
     $ap_used  = self::get_user_weekly_ap( $uid );
 
@@ -544,7 +556,8 @@ class Xophz_Compass_Xp_Sprints_Store {
     );
   }
 
-  private static function format_ledger_entry( array $row ): array {
+  private static function format_ledger_entry( array $row, int $viewer_id, string $viewer_role ): array {
+    $created_by = (int) $row['created_by'];
     return array(
       'id'                 => (string) $row['id'],
       'sprint_id'          => (string) $row['sprint_id'],
@@ -554,18 +567,22 @@ class Xophz_Compass_Xp_Sprints_Store {
       'billable_to_client' => ! empty( $row['billable_to_client'] ),
       'stripe_payment_id'  => $row['stripe_payment_id'] ?: null,
       'status'             => (string) $row['status'],
+      'created_by'         => $created_by,
+      'author'             => $created_by > 0 ? self::public_name( $created_by ) : '',
+      'confirmation'       => (string) $row['confirmation'],
+      'confirmed_by'       => (int) $row['confirmed_by'],
+      'can_confirm'        => Xophz_Compass_Xp_Sprints_Access::can_confirm_entry( $row, $viewer_id, $viewer_role ),
       'created_at'         => (string) $row['created_at'],
     );
   }
 
   private static function format_checkin( array $row ): array {
-    $uid  = (int) $row['user_id'];
-    $user = get_userdata( $uid );
+    $uid = (int) $row['user_id'];
     return array(
       'id'         => (string) $row['id'],
       'sprint_id'  => (string) $row['sprint_id'],
       'user_id'    => $uid,
-      'author'     => $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Member #' . $uid,
+      'author'     => self::public_name( $uid ),
       'note'       => (string) $row['note'],
       'xp_awarded' => (int) $row['xp_awarded'],
       'created_at' => (string) $row['created_at'],

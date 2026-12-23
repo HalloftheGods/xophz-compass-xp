@@ -15,6 +15,9 @@ class Xophz_Compass_Xp_Sprints_Access {
 
   const ROLES = array( 'lead', 'member', 'client_guest' );
 
+  /** Roles that keep a Sprint's money ledger. */
+  const LEDGER_ROLES = array( 'lead', 'client_guest' );
+
   /** Quest statuses whose work can be submitted. */
   const SUBMITTABLE = array( 'open', 'in_progress' );
 
@@ -85,6 +88,35 @@ class Xophz_Compass_Xp_Sprints_Access {
       'accept'    => $can_review,
       'send_back' => $can_review,
     );
+  }
+
+  /**
+   * Whether someone besides the user can see the Sprint's money, so could confirm an entry: a lead
+   * or client on the roster, or the Realm owner. Site admins do not count.
+   */
+  public static function other_ledger_viewer_exists( array $sprint_row, int $user_id ): bool {
+    $realm    = Xophz_Compass_Xp_Sprints_Store::get_realm( (string) $sprint_row['realm_id'] );
+    $owner_id = $realm ? (int) $realm['owner_id'] : 0;
+    if ( $owner_id > 0 && $owner_id !== $user_id ) {
+      return true;
+    }
+
+    global $wpdb;
+    $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
+    return (bool) $wpdb->get_var(
+      $wpdb->prepare(
+        "SELECT 1 FROM {$t['sprint_members']} WHERE sprint_id = %s AND user_id <> %d AND role IN ('lead', 'client_guest') LIMIT 1",
+        (string) $sprint_row['id'],
+        $user_id
+      )
+    );
+  }
+
+  /** Whether the viewer can confirm this money entry right now: it waits, and someone else made it. */
+  public static function can_confirm_entry( array $entry, int $user_id, string $role ): bool {
+    return 'awaiting' === $entry['confirmation']
+      && (int) $entry['created_by'] !== $user_id
+      && in_array( $role, self::LEDGER_ROLES, true );
   }
 
   /**

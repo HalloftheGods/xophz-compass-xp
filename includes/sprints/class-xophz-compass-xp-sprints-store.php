@@ -235,23 +235,38 @@ class Xophz_Compass_Xp_Sprints_Store {
     return self::get_realm( $realm_id );
   }
 
-  public static function list_blueprints( ?string $realm_id = null ): array {
+  /**
+   * Blueprints the viewer may see, newest first: those in Realms they own, plus public ones. With a
+   * Realm they own, that Realm's plus public ones; with any other Realm, only its public ones.
+   */
+  public static function list_blueprints( ?string $realm_id, int $viewer_id ): array {
     global $wpdb;
-    $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
+    $t      = Xophz_Compass_Xp_Sprints_Schema::table_names();
+    $select = "SELECT b.* FROM {$t['blueprints']} b LEFT JOIN {$t['realms']} r ON r.id = b.realm_id";
+    $order  = 'ORDER BY b.created_at DESC';
+    $realm  = $realm_id ? self::get_realm( $realm_id ) : null;
+    $owned  = $realm && (int) $realm['owner_id'] === $viewer_id;
 
-    if ( $realm_id ) {
-      $rows = $wpdb->get_results(
-        $wpdb->prepare(
-          "SELECT * FROM {$t['blueprints']} WHERE realm_id = %s OR is_public_marketplace = 1 ORDER BY created_at DESC",
-          $realm_id
-        ),
-        ARRAY_A
-      );
+    if ( ! $realm_id ) {
+      $sql = $wpdb->prepare( "{$select} WHERE r.owner_id = %d OR b.is_public_marketplace = 1 {$order}", $viewer_id );
+    } elseif ( $owned ) {
+      $sql = $wpdb->prepare( "{$select} WHERE b.realm_id = %s OR b.is_public_marketplace = 1 {$order}", $realm_id );
     } else {
-      $rows = $wpdb->get_results( "SELECT * FROM {$t['blueprints']} ORDER BY created_at DESC", ARRAY_A );
+      $sql = $wpdb->prepare( "{$select} WHERE b.realm_id = %s AND b.is_public_marketplace = 1 {$order}", $realm_id );
     }
+    $rows = $wpdb->get_results( $sql, ARRAY_A );
 
     return array_map( array( __CLASS__, 'format_blueprint' ), is_array( $rows ) ? $rows : array() );
+  }
+
+  /** A blueprint the user may start a Sprint from: public, or in a Realm they own. Otherwise null. */
+  public static function get_blueprint_for( string $id, int $user_id ): ?array {
+    $blueprint = $id !== '' ? self::get_blueprint( $id ) : null;
+    if ( ! $blueprint || $blueprint['is_public_marketplace'] ) {
+      return $blueprint;
+    }
+    $realm = self::get_realm( $blueprint['realm_id'] );
+    return $realm && (int) $realm['owner_id'] === $user_id ? $blueprint : null;
   }
 
   public static function get_blueprint( string $id ): ?array {

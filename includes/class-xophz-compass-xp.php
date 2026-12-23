@@ -175,6 +175,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-access.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-invites.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-rest.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-realms-rest.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-quests-rest.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-ledger-rest.php';
 
@@ -246,6 +247,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Schema' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Questsbook_Bridge' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Rest' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Realms_Rest' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Quests_Rest' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Ledger_Rest' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Invites' );

@@ -26,38 +26,6 @@ class Xophz_Compass_Xp_Sprints_Rest {
   public function register_routes(): void {
     $auth = array( $this, 'require_logged_in' );
 
-    register_rest_route( self::REST_NAMESPACE, '/realms', array(
-      array(
-        'methods'             => 'GET',
-        'callback'            => array( $this, 'rest_list_realms' ),
-        'permission_callback' => $auth,
-      ),
-      array(
-        'methods'             => 'POST',
-        'callback'            => array( $this, 'rest_create_realm' ),
-        'permission_callback' => $auth,
-      ),
-    ) );
-
-    register_rest_route( self::REST_NAMESPACE, '/realms/(?P<id>[a-zA-Z0-9_-]+)', array(
-      'methods'             => 'POST',
-      'callback'            => array( $this, 'rest_update_realm' ),
-      'permission_callback' => $auth,
-    ) );
-
-    register_rest_route( self::REST_NAMESPACE, '/sprint-blueprints', array(
-      array(
-        'methods'             => 'GET',
-        'callback'            => array( $this, 'rest_list_blueprints' ),
-        'permission_callback' => $auth,
-      ),
-      array(
-        'methods'             => 'POST',
-        'callback'            => array( $this, 'rest_create_blueprint' ),
-        'permission_callback' => $auth,
-      ),
-    ) );
-
     register_rest_route( self::REST_NAMESPACE, '/sprints', array(
       array(
         'methods'             => 'GET',
@@ -74,7 +42,7 @@ class Xophz_Compass_Xp_Sprints_Rest {
     register_rest_route( self::REST_NAMESPACE, '/sprints/crm-context', array(
       'methods'             => 'GET',
       'callback'            => array( $this, 'rest_crm_context' ),
-      'permission_callback' => $auth,
+      'permission_callback' => array( $this, 'require_admin' ),
     ) );
 
     register_rest_route( self::REST_NAMESPACE, '/sprints/summon/(?P<code>[a-zA-Z0-9_-]+)', array(
@@ -125,47 +93,33 @@ class Xophz_Compass_Xp_Sprints_Rest {
     return is_user_logged_in();
   }
 
-  public function rest_list_realms() {
-    $realms = Xophz_Compass_Xp_Sprints_Store::list_realms( get_current_user_id() );
-    return rest_ensure_response( array( 'realms' => $realms ) );
+  /** The CRM list holds customers' contact details. */
+  public function require_admin(): bool {
+    return current_user_can( 'manage_options' );
   }
 
-  public function rest_create_realm( WP_REST_Request $request ) {
-    $params             = $request->get_json_params() ?: $request->get_params();
-    $params['owner_id'] = get_current_user_id();
-    $realm              = Xophz_Compass_Xp_Sprints_Store::create_realm( $params );
-    return rest_ensure_response( $realm );
-  }
-
-  public function rest_update_realm( WP_REST_Request $request ) {
-    $realm_id = (string) $request->get_param( 'id' );
-    $realm    = Xophz_Compass_Xp_Sprints_Store::get_realm( $realm_id );
-    if ( ! $realm ) {
-      return new WP_Error( 'not_found', 'Realm not found.', array( 'status' => 404 ) );
+  /**
+   * A Sprint or blueprint can only be created in a Realm its creator owns. A missing Realm gets the
+   * same answer, so the reply never says whether one exists.
+   *
+   * @return true|WP_Error
+   */
+  public static function require_owned_realm( string $realm_id, int $user_id ) {
+    $realm = Xophz_Compass_Xp_Sprints_Store::get_realm( $realm_id );
+    if ( $realm && (int) $realm['owner_id'] === $user_id ) {
+      return true;
     }
-    $user_id = get_current_user_id();
-    if ( (int) $realm['owner_id'] !== $user_id && ! current_user_can( 'manage_options' ) ) {
-      return new WP_Error( 'forbidden', 'Only the Realm owner can update settings.', array( 'status' => 403 ) );
-    }
-    $params  = $request->get_json_params() ?: $request->get_params();
-    $updated = Xophz_Compass_Xp_Sprints_Store::update_realm( $realm_id, $params );
-    return rest_ensure_response( $updated );
+    return new WP_Error( 'realm_forbidden', 'You can only create in a Realm you own.', array( 'status' => 403 ) );
   }
 
-  public function rest_list_blueprints( WP_REST_Request $request ) {
-    $realm_id   = $request->get_param( 'realm_id' );
-    $blueprints = Xophz_Compass_Xp_Sprints_Store::list_blueprints( $realm_id ? (string) $realm_id : null );
-    return rest_ensure_response( array( 'blueprints' => $blueprints ) );
-  }
-
-  public function rest_create_blueprint( WP_REST_Request $request ) {
-    $params = $request->get_json_params() ?: $request->get_params();
-    if ( empty( $params['realm_id'] ) ) {
-      $realm              = Xophz_Compass_Xp_Sprints_Store::ensure_personal_realm( get_current_user_id() );
-      $params['realm_id'] = $realm['id'];
+  /** Whether every Quest sent with a new Sprint is for its creator, or for nobody yet (0). */
+  private static function are_assignable_to( array $quests, int $creator_id ): bool {
+    foreach ( $quests as $quest ) {
+      if ( ! in_array( (int) ( $quest['assignee_id'] ?? $creator_id ), array( 0, $creator_id ), true ) ) {
+        return false;
+      }
     }
-    $bp = Xophz_Compass_Xp_Sprints_Store::create_blueprint( $params );
-    return rest_ensure_response( $bp );
+    return true;
   }
 
   public function rest_crm_context() {
@@ -207,10 +161,17 @@ class Xophz_Compass_Xp_Sprints_Rest {
       $realm    = Xophz_Compass_Xp_Sprints_Store::ensure_personal_realm( $user_id );
       $realm_id = $realm['id'];
     }
+    $owned = self::require_owned_realm( $realm_id, $user_id );
+    if ( is_wp_error( $owned ) ) {
+      return $owned;
+    }
 
-    $blueprint    = ! empty( $params['blueprint_id'] )
-      ? Xophz_Compass_Xp_Sprints_Store::get_blueprint( (string) $params['blueprint_id'] )
-      : null;
+    $sent_quests = is_array( $params['quests'] ?? null ) ? $params['quests'] : null;
+    if ( $sent_quests && ! self::are_assignable_to( $sent_quests, $user_id ) ) {
+      return new WP_Error( 'invalid_assignee', 'Quests sent with a new Sprint can only be assigned to you.', array( 'status' => 400 ) );
+    }
+
+    $blueprint    = Xophz_Compass_Xp_Sprints_Store::get_blueprint_for( (string) ( $params['blueprint_id'] ?? '' ), $user_id );
     $duration     = $blueprint ? (int) $blueprint['default_duration_days'] : 30;
     $default_date = gmdate( 'Y-m-d', strtotime( "+{$duration} days" ) );
 
@@ -261,9 +222,7 @@ class Xophz_Compass_Xp_Sprints_Rest {
       array( '%s', '%d', '%s', '%d', '%s' )
     );
 
-    $seed_quests = is_array( $params['quests'] ?? null )
-      ? $params['quests']
-      : ( $blueprint['template']['quests'] ?? array() );
+    $seed_quests = $sent_quests ?? ( $blueprint['template']['quests'] ?? array() );
 
     foreach ( $seed_quests as $index => $q ) {
       if ( empty( $q['title'] ) ) {
@@ -274,7 +233,7 @@ class Xophz_Compass_Xp_Sprints_Rest {
         array(
           'id'                      => Xophz_Compass_Xp_Sprints_Store::uuid(),
           'sprint_id'               => $sprint_id,
-          'assignee_id'             => (int) ( $q['assignee_id'] ?? $user_id ),
+          'assignee_id'             => null === $sent_quests ? $user_id : (int) ( $q['assignee_id'] ?? $user_id ),
           'title'                   => sanitize_text_field( (string) $q['title'] ),
           'xp_value'                => max( 0, (int) ( $q['xp_value'] ?? 100 ) ),
           'ap_cost'                 => max( 0, (int) ( $q['ap_cost'] ?? 10 ) ),

@@ -5,31 +5,12 @@
  * Run alone with `node tests/sprint-access-invites.test.mjs`, or through run-tests.mjs.
  */
 
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it, assert, harness } from '../../xophz-compass/tests/harness/test-framework.mjs';
+import { PHP_HELPERS, runWp } from './lib/wp-live.mjs';
 
-function runWp(code) {
-  const res = spawnSync('docker', ['exec', 'u-wordpress', 'wp', '--allow-root', 'eval', code], { encoding: 'utf8', timeout: 90000 });
-  if (res.status !== 0) throw new Error(`wp eval failed: ${res.stderr || res.stdout}`);
-  const line = res.stdout.split('\n').reverse().find((l) => l.startsWith('JSON:'));
-  if (!line) throw new Error(`no JSON line in: ${res.stdout}`);
-  return JSON.parse(line.slice(5));
-}
-
-const out = runWp(`
-  global $wpdb;
-  $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
-  Xophz_Compass_Xp_Sprints_Schema::install();
-  $mk = function ( $n ) { return wp_insert_user( array( 'user_login' => 'x8055_' . $n . '_' . wp_rand(), 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) ); };
+const out = runWp(`${PHP_HELPERS}
   $lead = $mk( 'lead' ); $out = $mk( 'out' ); $guest = $mk( 'guest' ); $late = $mk( 'late' ); $legacy = $mk( 'legacy' );
-  $call = function ( $as, $method, $path, $body = null ) {
-    wp_set_current_user( $as );
-    $r = new WP_REST_Request( $method, $path );
-    if ( null !== $body ) { $r->set_header( 'content-type', 'application/json' ); $r->set_body( wp_json_encode( $body ) ); }
-    $res = rest_do_request( $r );
-    return array( 'status' => $res->get_status(), 'data' => $res->get_data() );
-  };
   $res = array();
 
   $s = $call( $lead, 'POST', '/xp/v1/sprints', array( 'title' => 'x8055 sprint', 'quests' => array( array( 'title' => 'q1' ) ) ) );
@@ -72,15 +53,7 @@ const out = runWp(`
   $res['revoke'] = $call( $lead, 'POST', "/xp/v1/sprints/$sid/invites/$tok2/revoke" )['status'];
   $res['after_revoke'] = $call( $out, 'POST', "/xp/v1/invites/$tok2/redeem" )['data']['code'] ?? '';
 
-  $wpdb->delete( $t['sprint_invites'], array( 'sprint_id' => $sid ) );
-  $wpdb->delete( $t['quests'], array( 'sprint_id' => $sid ) );
-  $wpdb->delete( $t['sprint_members'], array( 'sprint_id' => $sid ) );
-  $wpdb->delete( $t['sprints'], array( 'id' => $sid ) );
-  require_once ABSPATH . 'wp-admin/includes/user.php';
-  foreach ( array( $lead, $out, $guest, $late, $legacy ) as $u ) {
-    $wpdb->delete( $t['realms'], array( 'owner_id' => $u ) );
-    wp_delete_user( $u );
-  }
+  $cleanup( array( $lead, $out, $guest, $late, $legacy ), array( $sid ) );
   echo "\\nJSON:" . wp_json_encode( $res ) . "\\n";`);
 
 describe('Sprint isolation', () => {

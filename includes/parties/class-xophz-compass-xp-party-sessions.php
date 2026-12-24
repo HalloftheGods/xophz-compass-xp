@@ -14,9 +14,19 @@ class Xophz_Compass_Xp_Party_Sessions {
   const ARCHETYPES = array( 'gaming', 'academic', 'builder', 'organization', 'family', 'company' );
   const RSVP_STATES = array( 'going', 'maybe', 'out' );
 
+  /** Only members see these in the list, and only the invite code lets anyone in. */
+  const UNLISTED_ARCHETYPES = array( 'family', 'company' );
+
+  /** How long after its start an event still counts as upcoming, as in the Hall app. */
+  const EVENT_GRACE = 6 * HOUR_IN_SECONDS;
+
   public static function sanitize_archetype( string $raw ): string {
     $clean = strtolower( sanitize_key( $raw ) );
     return in_array( $clean, self::ARCHETYPES, true ) ? $clean : 'builder';
+  }
+
+  public static function is_unlisted( int $post_id ): bool {
+    return in_array( (string) get_post_meta( $post_id, self::META_ARCHETYPE, true ), self::UNLISTED_ARCHETYPES, true );
   }
 
   public static function ensure_invite_code( int $post_id ): string {
@@ -224,9 +234,42 @@ class Xophz_Compass_Xp_Party_Sessions {
         'created_at' => (string) ( $ev['created_at'] ?? '' ),
         'going_ids'  => $going,
         'maybe_ids'  => $maybe,
+        'going_count' => count( $going ),
+        'maybe_count' => count( $maybe ),
       );
     }
     return $out;
+  }
+
+  /** Hydrated events as someone outside the party sees them: upcoming, without place, notes or names. */
+  public static function outsider_events( array $events, int $viewer_id ): array {
+    $out = array();
+    foreach ( $events as $event ) {
+      if ( ! self::is_upcoming( $event['starts_at'] ) ) {
+        continue;
+      }
+      $event['location']   = '';
+      $event['notes']      = '';
+      $event['created_by'] = 0;
+      $event['going_ids']  = array_values( array_intersect( $event['going_ids'], array( $viewer_id ) ) );
+      $event['maybe_ids']  = array_values( array_intersect( $event['maybe_ids'], array( $viewer_id ) ) );
+      $out[]               = $event;
+    }
+    return $out;
+  }
+
+  /** An event with no readable date is still to be decided. Times without a zone are site time. */
+  private static function is_upcoming( string $starts_at ): bool {
+    $has_date = 1 === preg_match( '/^\d{4}-\d{2}-\d{2}/', trim( $starts_at ) );
+    if ( ! $has_date ) {
+      return true;
+    }
+    try {
+      $starts = new DateTimeImmutable( trim( $starts_at ), wp_timezone() );
+    } catch ( Exception $e ) {
+      return true;
+    }
+    return $starts->getTimestamp() >= time() - self::EVENT_GRACE;
   }
 
   public static function hydrate_matches( array $matches ): array {

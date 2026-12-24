@@ -22,6 +22,8 @@ class Xophz_Compass_Xp_Parties {
     'boss'   => array( 'xp' => 400, 'gp' => 200 ),
   );
 
+  const LIST_LIMIT = 50;
+
   public $action_hooks = array(
     'init'          => 'register_cpt',
     'rest_api_init' => 'register_routes',
@@ -171,9 +173,8 @@ class Xophz_Compass_Xp_Parties {
     $args  = array(
       'post_type'      => self::CPT,
       'post_status'    => 'publish',
-      'posts_per_page' => 50,
-      'orderby'        => 'date',
-      'order'          => 'DESC',
+      'posts_per_page' => self::LIST_LIMIT,
+      'orderby'        => array( 'date' => 'DESC', 'ID' => 'DESC' ),
     );
     if ( $realm ) {
       $args['meta_query'] = array(
@@ -181,9 +182,28 @@ class Xophz_Compass_Xp_Parties {
       );
     }
 
-    $posts   = get_posts( $args );
-    $parties = array_map( array( __CLASS__, 'serialize_party' ), $posts );
-    return rest_ensure_response( array( 'parties' => $parties ) );
+    $response = rest_ensure_response( array(
+      'parties' => array_map( array( __CLASS__, 'serialize_party' ), self::visible_parties( $args ) ),
+    ) );
+    // The answer depends on who asks, so no cache may hand it to someone else.
+    $response->header( 'Cache-Control', 'no-store, private' );
+    return $response;
+  }
+
+  /** Reads on past parties hidden from the viewer, so they do not shorten the list. */
+  private static function visible_parties( array $args ): array {
+    $viewer_id = get_current_user_id();
+    $visible   = array();
+    $page      = 1;
+    do {
+      $posts = get_posts( array( 'paged' => $page++ ) + $args );
+      foreach ( $posts as $post ) {
+        if ( self::can_see_party( $post, $viewer_id ) ) {
+          $visible[] = $post;
+        }
+      }
+    } while ( count( $visible ) < self::LIST_LIMIT && count( $posts ) === self::LIST_LIMIT );
+    return array_slice( $visible, 0, self::LIST_LIMIT );
   }
 
   public function rest_create_party( WP_REST_Request $request ) {
@@ -306,6 +326,19 @@ class Xophz_Compass_Xp_Parties {
       return true;
     }
     return (int) $party->post_author === $user_id;
+  }
+
+  /** Members, the leader and admins. Everyone else gets the outsider view of a party. */
+  private static function is_insider( WP_Post $party, int $user_id ): bool {
+    if ( $user_id <= 0 ) {
+      return false;
+    }
+    return self::is_member( self::read_meta_list( $party->ID, self::META_MEMBERS ), $user_id )
+      || self::can_manage_party( $party, $user_id );
+  }
+
+  private static function can_see_party( WP_Post $party, int $user_id ): bool {
+    return ! Xophz_Compass_Xp_Party_Sessions::is_unlisted( $party->ID ) || self::is_insider( $party, $user_id );
   }
 
   public function rest_update_party( WP_REST_Request $request ) {
@@ -749,20 +782,30 @@ class Xophz_Compass_Xp_Parties {
     ) );
   }
 
-  public static function serialize_party( WP_Post $post ): array {
+  /**
+   * A party as one viewer may see it (null means the current user). Outsiders get no invite code,
+   * check-ins, matches or standings, and upcoming events only, without place, notes or names.
+   */
+  public static function serialize_party( WP_Post $post, ?int $viewer_id = null ): array {
+    $viewer_id  = $viewer_id ?? get_current_user_id();
+    $is_insider = self::is_insider( $post, $viewer_id );
     $members    = self::read_meta_list( $post->ID, self::META_MEMBERS );
     $milestones = self::read_meta_list( $post->ID, self::META_MILESTONES );
-    $checkins   = self::read_meta_list( $post->ID, self::META_CHECKINS );
+    $checkins   = $is_insider ? self::read_meta_list( $post->ID, self::META_CHECKINS ) : array();
     $roles      = self::read_meta_list( $post->ID, self::META_ROLES );
     $realm      = (string) get_post_meta( $post->ID, self::META_REALM, true );
     $status     = (string) get_post_meta( $post->ID, self::META_STATUS, true ) ?: 'recruiting';
     $archetype  = Xophz_Compass_Xp_Party_Sessions::sanitize_archetype(
       (string) get_post_meta( $post->ID, Xophz_Compass_Xp_Party_Sessions::META_ARCHETYPE, true )
     );
-    $invite     = Xophz_Compass_Xp_Party_Sessions::ensure_invite_code( $post->ID );
+    $invite     = $is_insider ? Xophz_Compass_Xp_Party_Sessions::ensure_invite_code( $post->ID ) : '';
     $raw_events = Xophz_Compass_Xp_Party_Sessions::read_list( $post->ID, Xophz_Compass_Xp_Party_Sessions::META_EVENTS );
-    $raw_match  = Xophz_Compass_Xp_Party_Sessions::read_list( $post->ID, Xophz_Compass_Xp_Party_Sessions::META_MATCHES );
+    $raw_match  = $is_insider ? Xophz_Compass_Xp_Party_Sessions::read_list( $post->ID, Xophz_Compass_Xp_Party_Sessions::META_MATCHES ) : array();
     $hydrated_m = array_map( array( __CLASS__, 'hydrate_member' ), $members );
+    $events     = Xophz_Compass_Xp_Party_Sessions::hydrate_events( $raw_events );
+    if ( ! $is_insider ) {
+      $events = Xophz_Compass_Xp_Party_Sessions::outsider_events( $events, $viewer_id );
+    }
 
     $completed_count = 0;
     foreach ( $milestones as $ms ) {
@@ -780,6 +823,8 @@ class Xophz_Compass_Xp_Parties {
       'pitch'       => (string) $post->post_content,
       'realm'       => $realm,
       'archetype'   => $archetype,
+      'unlisted'    => Xophz_Compass_Xp_Party_Sessions::is_unlisted( $post->ID ),
+      'is_member'   => $viewer_id > 0 && self::is_member( $members, $viewer_id ),
       'invite_code' => $invite,
       'status'      => $status,
       'progress'    => $progress,
@@ -787,9 +832,9 @@ class Xophz_Compass_Xp_Parties {
       'members'     => $hydrated_m,
       'milestones'  => array_values( $milestones ),
       'checkins'    => array_map( array( __CLASS__, 'hydrate_checkin' ), $checkins ),
-      'events'      => Xophz_Compass_Xp_Party_Sessions::hydrate_events( $raw_events ),
+      'events'      => $events,
       'matches'     => Xophz_Compass_Xp_Party_Sessions::hydrate_matches( $raw_match ),
-      'standings'   => Xophz_Compass_Xp_Party_Sessions::compute_standings( $hydrated_m, $raw_match ),
+      'standings'   => $is_insider ? Xophz_Compass_Xp_Party_Sessions::compute_standings( $hydrated_m, $raw_match ) : array(),
       'created_at'  => (string) $post->post_date_gmt,
     );
   }
@@ -819,9 +864,11 @@ class Xophz_Compass_Xp_Parties {
     );
   }
 
+  /** The party, or the same 404 whether it is missing or unlisted and hidden from the current user. */
   private static function require_party( int $id ) {
-    $post = get_post( $id );
-    if ( ! $post || self::CPT !== $post->post_type || 'publish' !== $post->post_status ) {
+    $post      = get_post( $id );
+    $is_public = $post && self::CPT === $post->post_type && 'publish' === $post->post_status;
+    if ( ! $is_public || ! self::can_see_party( $post, get_current_user_id() ) ) {
       return new WP_Error( 'party_not_found', 'Party not found.', array( 'status' => 404 ) );
     }
     return $post;

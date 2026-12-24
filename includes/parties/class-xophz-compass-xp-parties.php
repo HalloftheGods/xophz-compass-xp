@@ -25,7 +25,7 @@ class Xophz_Compass_Xp_Parties {
   const LIST_LIMIT = 50;
 
   public $action_hooks = array(
-    'init'          => 'register_cpt',
+    'init'          => array( 'register_cpt', array( 'retire_seen_codes', 20 ) ),
     'rest_api_init' => 'register_routes',
   );
 
@@ -42,6 +42,11 @@ class Xophz_Compass_Xp_Parties {
       'show_in_rest' => false,
       'supports'     => array( 'title', 'editor', 'author' ),
     ) );
+  }
+
+  /** Family and Company codes made before #8100 may have been seen by outsiders. Runs once per site. */
+  public function retire_seen_codes(): void {
+    Xophz_Compass_Xp_Party_Sessions::retire_seen_codes();
   }
 
   public function register_routes() {
@@ -369,8 +374,13 @@ class Xophz_Compass_Xp_Parties {
       update_post_meta( $party->ID, self::META_REALM, sanitize_text_field( (string) $params['realm'] ) );
     }
     if ( isset( $params['archetype'] ) ) {
-      $arch = Xophz_Compass_Xp_Party_Sessions::sanitize_archetype( (string) $params['archetype'] );
+      $arch         = Xophz_Compass_Xp_Party_Sessions::sanitize_archetype( (string) $params['archetype'] );
+      $was_unlisted = Xophz_Compass_Xp_Party_Sessions::is_unlisted( $party->ID );
       update_post_meta( $party->ID, Xophz_Compass_Xp_Party_Sessions::META_ARCHETYPE, $arch );
+      $goes_private = ! $was_unlisted && Xophz_Compass_Xp_Party_Sessions::is_unlisted( $party->ID );
+      if ( $goes_private ) {
+        Xophz_Compass_Xp_Party_Sessions::rotate_invite_code( $party->ID );
+      }
     }
     if ( isset( $params['status'] ) ) {
       $allowed = array( 'recruiting', 'active', 'completed', 'archived' );
@@ -468,6 +478,11 @@ class Xophz_Compass_Xp_Parties {
       return (int) ( $m['user_id'] ?? 0 ) !== $target_id;
     } ) );
     update_post_meta( $party->ID, self::META_MEMBERS, $next );
+    $was_removed = count( $next ) < count( $members );
+    if ( $was_removed ) {
+      // They knew the code, so it must not let them straight back in.
+      Xophz_Compass_Xp_Party_Sessions::rotate_invite_code( $party->ID );
+    }
 
     return rest_ensure_response( self::serialize_party( $party ) );
   }

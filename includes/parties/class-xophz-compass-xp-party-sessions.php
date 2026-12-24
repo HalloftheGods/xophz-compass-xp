@@ -11,6 +11,9 @@ class Xophz_Compass_Xp_Party_Sessions {
   const META_EVENTS      = '_hall_party_events';
   const META_MATCHES     = '_hall_party_matches';
 
+  /** Set once retire_seen_codes has finished on this site. */
+  const OPTION_CODES_RETIRED = 'xophz_xp_party_codes_retired';
+
   const ARCHETYPES = array( 'gaming', 'academic', 'builder', 'organization', 'family', 'company' );
   const RSVP_STATES = array( 'going', 'maybe', 'out' );
 
@@ -31,9 +34,11 @@ class Xophz_Compass_Xp_Party_Sessions {
 
   public static function ensure_invite_code( int $post_id ): string {
     $existing = (string) get_post_meta( $post_id, self::META_INVITE_CODE, true );
-    if ( '' !== $existing ) {
-      return $existing;
-    }
+    return '' !== $existing ? $existing : self::rotate_invite_code( $post_id );
+  }
+
+  /** Gives the party a new invite code; the old one stops working. */
+  public static function rotate_invite_code( int $post_id ): string {
     $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     $token = '';
     for ( $i = 0; $i < 6; $i++ ) {
@@ -42,6 +47,37 @@ class Xophz_Compass_Xp_Party_Sessions {
     $code = 'HOG-' . $token;
     update_post_meta( $post_id, self::META_INVITE_CODE, $code );
     return $code;
+  }
+
+  /**
+   * Once per site: new codes for every Family and Company party, whatever its post status. The lock
+   * keeps two first requests from each handing out a code that the other then replaces.
+   */
+  public static function retire_seen_codes(): void {
+    if ( get_option( self::OPTION_CODES_RETIRED ) ) {
+      return;
+    }
+    global $wpdb;
+    $lock = 'xp_party_codes_' . get_current_blog_id();
+    if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) ) ) {
+      return;
+    }
+    // Read past the option cache: another request may have finished since this one started.
+    $is_done = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::OPTION_CODES_RETIRED ) );
+    if ( ! $is_done ) {
+      $party_ids = get_posts( array(
+        'post_type'      => Xophz_Compass_Xp_Parties::CPT,
+        'post_status'    => array_values( get_post_stati() ),
+        'posts_per_page' => -1,
+        'fields'         => 'ids',
+        'meta_query'     => array(
+          array( 'key' => self::META_ARCHETYPE, 'value' => self::UNLISTED_ARCHETYPES, 'compare' => 'IN' ),
+        ),
+      ) );
+      array_map( array( __CLASS__, 'rotate_invite_code' ), $party_ids );
+      update_option( self::OPTION_CODES_RETIRED, gmdate( 'c' ), true );
+    }
+    $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );
   }
 
   public static function find_party_by_code( string $raw_code ) {

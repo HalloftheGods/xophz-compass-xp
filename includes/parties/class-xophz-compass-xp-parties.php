@@ -187,8 +187,12 @@ class Xophz_Compass_Xp_Parties {
       );
     }
 
+    $posts    = self::visible_parties( $args );
+    $links    = Xophz_Compass_Xp_Party_Sprint_Link::linked_sprints( wp_list_pluck( $posts, 'ID' ), get_current_user_id() );
     $response = rest_ensure_response( array(
-      'parties' => array_map( array( __CLASS__, 'serialize_party' ), self::visible_parties( $args ) ),
+      'parties' => array_map( function ( $post ) use ( $links ) {
+        return self::serialize_party( $post, null, $links );
+      }, $posts ),
     ) );
     // The answer depends on who asks, so no cache may hand it to someone else.
     $response->header( 'Cache-Control', 'no-store, private' );
@@ -824,9 +828,12 @@ class Xophz_Compass_Xp_Parties {
 
   /**
    * A party as one viewer may see it (null means the current user). Outsiders get no invite code,
-   * check-ins, matches or standings, and upcoming events only, without place, notes or names.
+   * check-ins, matches or standings, and upcoming events only, without place, notes or names. The
+   * linked Sprint's title is for insiders and people on that Sprint.
+   *
+   * @param array|null $links Linked Sprints already read for a list (linked_sprints), else null.
    */
-  public static function serialize_party( WP_Post $post, ?int $viewer_id = null ): array {
+  public static function serialize_party( WP_Post $post, ?int $viewer_id = null, ?array $links = null ): array {
     $viewer_id  = $viewer_id ?? get_current_user_id();
     $is_insider = self::is_insider( $post, $viewer_id );
     $members    = self::read_meta_list( $post->ID, self::META_MEMBERS );
@@ -847,14 +854,9 @@ class Xophz_Compass_Xp_Parties {
       $events = Xophz_Compass_Xp_Party_Sessions::outsider_events( $events, $viewer_id );
     }
 
-    $completed_count = 0;
-    foreach ( $milestones as $ms ) {
-      if ( ! empty( $ms['completed'] ) ) {
-        $completed_count++;
-      }
-    }
-    $total_ms = count( $milestones );
-    $progress = $total_ms > 0 ? (int) round( ( $completed_count / $total_ms ) * 100 ) : 0;
+    $links         = $links ?? Xophz_Compass_Xp_Party_Sprint_Link::linked_sprints( array( $post->ID ), $viewer_id );
+    $link          = $links[ $post->ID ] ?? null;
+    $can_see_link  = $link && ( $is_insider || '' !== $link['id'] );
 
     return array(
       'id'          => (int) $post->ID,
@@ -867,7 +869,8 @@ class Xophz_Compass_Xp_Parties {
       'is_member'   => $viewer_id > 0 && self::is_member( $members, $viewer_id ),
       'invite_code' => $invite,
       'status'      => $status,
-      'progress'    => $progress,
+      'progress'    => Xophz_Compass_Xp_Party_Sprint_Link::combined_progress( $milestones, $link ),
+      'linked_sprint' => $can_see_link ? $link : null,
       'roles'       => array_values( $roles ),
       'members'     => $hydrated_m,
       'milestones'  => array_values( $milestones ),
@@ -976,7 +979,8 @@ class Xophz_Compass_Xp_Parties {
     if ( empty( $milestones ) ) {
       return;
     }
-    $all_done = true;
+    $link     = Xophz_Compass_Xp_Party_Sprint_Link::linked_sprint_summary( $post_id, 0 );
+    $all_done = ! $link || $link['quests_verified'] === $link['quests_total'];
     foreach ( $milestones as $ms ) {
       if ( empty( $ms['completed'] ) ) {
         $all_done = false;

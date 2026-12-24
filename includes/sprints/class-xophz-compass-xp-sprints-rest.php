@@ -188,7 +188,7 @@ class Xophz_Compass_Xp_Sprints_Rest {
       return new WP_Error( 'xp_forge_party_forbidden', 'You can only link a sprint to a party you lead.', array( 'status' => 403 ) );
     }
 
-    $wpdb->insert(
+    $is_saved = false !== $wpdb->insert(
       $t['sprints'],
       array(
         'id'              => $sprint_id,
@@ -222,7 +222,8 @@ class Xophz_Compass_Xp_Sprints_Rest {
       array( '%s', '%d', '%s', '%d', '%s' )
     );
 
-    $seed_quests = $sent_quests ?? ( $blueprint['template']['quests'] ?? array() );
+    $seed_quests  = $sent_quests ?? ( $blueprint['template']['quests'] ?? array() );
+    $quest_titles = array();
 
     foreach ( $seed_quests as $index => $q ) {
       if ( empty( $q['title'] ) ) {
@@ -230,13 +231,16 @@ class Xophz_Compass_Xp_Sprints_Rest {
       }
       $size   = null === $sent_quests ? Xophz_Compass_Xp_Hog_Rewards::template_size( $q ) : (string) ( $q['size'] ?? '' );
       $reward = Xophz_Compass_Xp_Hog_Rewards::quest_columns( $size );
-      $wpdb->insert(
+
+      $quest_title    = sanitize_text_field( (string) $q['title'] );
+      $quest_titles[] = $quest_title;
+      $is_quest_saved = false !== $wpdb->insert(
         $t['quests'],
         array(
           'id'                      => Xophz_Compass_Xp_Sprints_Store::uuid(),
           'sprint_id'               => $sprint_id,
           'assignee_id'             => null === $sent_quests ? $user_id : (int) ( $q['assignee_id'] ?? $user_id ),
-          'title'                   => sanitize_text_field( (string) $q['title'] ),
+          'title'                   => $quest_title,
           'size'                    => $reward['size'],
           'xp_value'                => $reward['xp_value'],
           'ap_cost'                 => $reward['ap_cost'],
@@ -248,6 +252,12 @@ class Xophz_Compass_Xp_Sprints_Rest {
         ),
         array( '%s', '%s', '%d', '%s', '%s', '%d', '%d', '%s', '%d', '%s', '%d', '%s' )
       );
+      $is_saved       = $is_saved && $is_quest_saved;
+    }
+
+    // Only once the Sprint holds every Quest, so a failed save loses no milestone.
+    if ( $party_id > 0 && $is_saved ) {
+      Xophz_Compass_Xp_Party_Sprint_Link::drop_duplicate_milestones( $party_id, $quest_titles );
     }
 
     $row      = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );

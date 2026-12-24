@@ -166,6 +166,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-xp-public-handle.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/leaderboard/class-xophz-compass-xp-leaderboard.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/parties/class-xophz-compass-xp-party-sessions.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/parties/class-xophz-compass-xp-party-sprint-link.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/parties/class-xophz-compass-xp-parties.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-schema.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/skills/class-xophz-compass-xp-skills-schema.php';

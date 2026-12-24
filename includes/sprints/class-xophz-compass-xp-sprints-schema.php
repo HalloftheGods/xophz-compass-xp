@@ -179,10 +179,10 @@ class Xophz_Compass_Xp_Sprints_Schema {
   }
 
   public function maybe_install(): void {
-    if ( get_option( self::OPTION ) === self::VERSION ) {
-      return;
+    if ( get_option( self::OPTION ) !== self::VERSION ) {
+      self::install();
     }
-    self::install();
+    Xophz_Compass_Xp_Party_Sprint_Link::dedupe_existing();
   }
 
   public static function install(): void {

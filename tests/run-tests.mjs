@@ -31,6 +31,7 @@ import './ledger-confirmation.test.mjs';
 import './party-privacy.test.mjs';
 import './party-code-rotation.test.mjs';
 import './party-rewards.test.mjs';
+import './party-sprint-milestones.test.mjs';
 import './public-name.test.mjs';
 import './public-handle.test.mjs';
 

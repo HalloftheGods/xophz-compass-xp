@@ -161,7 +161,7 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
     global $wpdb;
     $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $sprint_id = (string) $request->get_param( 'id' );
-    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, Xophz_Compass_Xp_Sprints_Access::ROLES );
     if ( is_wp_error( $access ) ) {
       return $access;
     }

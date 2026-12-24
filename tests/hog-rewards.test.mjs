@@ -1,6 +1,6 @@
 /**
  * #8097: fixed Quest sizes, the daily Quest XP limit, once-a-day check-in XP, the paid-plan rule and
- * the schema 3 to 4 upgrade. Runs against the live local WordPress; see lib/wp-live.mjs.
+ * the schema 3 to 5 upgrade. Runs against the live local WordPress; see lib/wp-live.mjs.
  * Run alone with `node tests/hog-rewards.test.mjs`, or through run-tests.mjs.
  */
 
@@ -220,10 +220,10 @@ describe('Paid-plan rule', () => {
   });
 });
 
-describe('Sprint schema 3 to 4', () => {
+describe('Sprint schema 3 to 5', () => {
   it('adds the size column once, keeps rows and can run again', () => {
     assert.strictEqual(out.size_before, false);
-    assert.deepStrictEqual(out.upgrade, [['4', 1, '', 120], ['4', 1, '', 120]]);
+    assert.deepStrictEqual(out.upgrade, [['5', 1, '', 120], ['5', 1, '', 120]]);
   });
 });
 

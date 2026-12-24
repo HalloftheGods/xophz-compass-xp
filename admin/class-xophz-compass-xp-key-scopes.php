@@ -101,6 +101,8 @@ class Xophz_Compass_Xp_Key_Scopes {
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/terms/(?P<version>[0-9]+)' => array( 'GET' => self::READ ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/terms/offer' => array( 'POST' => self::SESSION_ONLY ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/terms/withdraw' => array( 'POST' => self::SESSION_ONLY ),
+    '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/seal' => array( 'POST' => self::SESSION_ONLY ),
+    '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/decline' => array( 'POST' => self::SESSION_ONLY ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/write-up' => array( 'POST' => self::WRITE ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/seats/(?P<seat>[a-z0-9_-]+)/clear' => array( 'POST' => self::WRITE ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/chronicle' => array( 'GET' => self::READ ),

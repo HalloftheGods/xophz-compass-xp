@@ -45,7 +45,7 @@ class Xophz_Compass_Xp_Sprints_Store {
   }
 
   public static function sanitize_quest_status( string $status ): string {
-    $allowed = array( 'open', 'in_progress', 'submitted', 'verified' );
+    $allowed = array( 'open', 'in_progress', 'submitted', 'verified', 'withdrawn' );
     return in_array( $status, $allowed, true ) ? $status : 'open';
   }
 
@@ -385,7 +385,7 @@ class Xophz_Compass_Xp_Sprints_Store {
 
     // Callers gate on membership first; a stranger who still reaches here is shown as a guest.
     $resolved_role = $viewer_role
-      ?? ( ( $is_realm_owner || current_user_can( 'manage_options' ) ) ? 'lead' : 'client_guest' );
+      ?? ( $is_realm_owner ? 'lead' : ( current_user_can( 'manage_options' ) ? Xophz_Compass_Xp_Sprints_Access::admin_role( $row ) : 'client_guest' ) );
 
     $quest_rows = $wpdb->get_results(
       $wpdb->prepare( "SELECT * FROM {$t['quests']} WHERE sprint_id = %s ORDER BY sort_order ASC, created_at ASC", $sprint_id ),
@@ -397,10 +397,15 @@ class Xophz_Compass_Xp_Sprints_Store {
     $xp_total    = 0;
     $xp_earned   = 0;
     $verified    = 0;
+    $counted     = 0;
 
     foreach ( is_array( $quest_rows ) ? $quest_rows : array() as $q ) {
       $formatted = self::format_quest( $q, $viewer_id, $resolved_role );
       $quests[]  = $formatted;
+      if ( 'withdrawn' === $formatted['status'] ) {
+        continue;
+      }
+      $counted++;
       $xp_total += $formatted['xp_value'];
       if ( $formatted['status'] === 'verified' ) {
         $xp_earned += $formatted['self_accepted'] ? 0 : $formatted['xp_value'];
@@ -442,8 +447,8 @@ class Xophz_Compass_Xp_Sprints_Store {
     );
     $checkins = array_map( array( __CLASS__, 'format_checkin' ), is_array( $checkin_rows ) ? $checkin_rows : array() );
 
-    $progress_percent = count( $quests ) > 0
-      ? (int) round( ( $verified / count( $quests ) ) * 100 )
+    $progress_percent = $counted > 0
+      ? (int) round( ( $verified / $counted ) * 100 )
       : 0;
 
     return array(
@@ -469,7 +474,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       'xp_earned'        => $xp_earned,
       'xp_total'         => $xp_total,
       'quests_verified'  => $verified,
-      'quests_total'     => count( $quests ),
+      'quests_total'     => $counted,
       'progress_percent' => $progress_percent,
       'members'          => $members,
       'quests'           => $quests,
@@ -539,6 +544,8 @@ class Xophz_Compass_Xp_Sprints_Store {
       'id'                      => (string) $row['id'],
       'sprint_id'               => (string) $row['sprint_id'],
       'assignee_id'             => (int) ( $row['assignee_id'] ?? 0 ),
+      'promise_id'              => (string) $row['promise_id'],
+      'accepter_id'             => (int) $row['accepter_id'],
       'title'                   => (string) $row['title'],
       'size'                    => (string) ( $row['size'] ?? '' ),
       'xp_value'                => (int) $row['xp_value'],

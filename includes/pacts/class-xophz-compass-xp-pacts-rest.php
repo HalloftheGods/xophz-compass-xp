@@ -33,6 +33,8 @@ class Xophz_Compass_Xp_Pacts_Rest {
     $this->route( 'GET', self::SPRINT . '/terms/(?P<version>[0-9]+)', 'rest_terms_version' );
     $this->route( 'POST', self::SPRINT . '/terms/offer', 'rest_offer' );
     $this->route( 'POST', self::SPRINT . '/terms/withdraw', 'rest_withdraw' );
+    $this->route( 'POST', self::SPRINT . '/seal', 'rest_seal' );
+    $this->route( 'POST', self::SPRINT . '/decline', 'rest_decline' );
     $this->route( 'POST', self::SPRINT . '/write-up', 'rest_write_up' );
     $this->route( 'POST', self::SPRINT . '/seats/(?P<seat>[a-z0-9_-]+)/clear', 'rest_clear_seat' );
     $this->route( 'GET', self::SPRINT . '/chronicle', 'rest_chronicle' );
@@ -52,10 +54,22 @@ class Xophz_Compass_Xp_Pacts_Rest {
     return is_array( $params ) ? $params : array();
   }
 
+  /** Agreeing is something a person does while signed in, never an API key or application password. */
+  private static function session_error( WP_REST_Request $request ): ?WP_Error {
+    $is_remote = Xophz_Compass_Xp_Key_Scopes::is_key_request( $request ) || null !== rest_get_authenticated_app_password();
+    return $is_remote ? new WP_Error( 'key_session_required', 'Sign in to the Hall to do this yourself.', array( 'status' => 403 ) ) : null;
+  }
+
+  /** change(), for things only a person signed in to the Hall can do. */
+  private static function change_in_person( WP_REST_Request $request, string $action, callable $work ) {
+    return self::session_error( $request ) ?? self::change( $request, $action, $work );
+  }
+
   /**
    * Let someone with a role on the Pact change it, if the rules allow $action.
    *
-   * @param callable $work Gets the locked row and the rule state; returns a WP_Error to undo.
+   * @param string   $action '' when $work asks the rules itself.
+   * @param callable $work   Gets the locked row and the rule state; returns a WP_Error to undo.
    * @return true|WP_Error
    */
   private static function change( WP_REST_Request $request, string $action, callable $work ) {
@@ -66,7 +80,8 @@ class Xophz_Compass_Xp_Pacts_Rest {
     }
     $result = Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function ( array $row ) use ( $action, $work ) {
       $state = Xophz_Compass_Xp_Pacts_Rules::state( $row, get_current_user_id() );
-      return Xophz_Compass_Xp_Pacts_Rules::refusal( $state, $action ) ?? $work( $row, $state );
+      $refusal = '' === $action ? null : Xophz_Compass_Xp_Pacts_Rules::refusal( $state, $action );
+      return $refusal ?? $work( $row, $state );
     } );
     return is_wp_error( $result ) ? $result : true;
   }
@@ -143,17 +158,47 @@ class Xophz_Compass_Xp_Pacts_Rest {
   }
 
   public function rest_offer( WP_REST_Request $request ) {
-    $done = self::change( $request, 'offer', function ( array $row ) {
+    $done = self::change_in_person( $request, 'offer', function ( array $row ) {
       return Xophz_Compass_Xp_Pacts_Terms::offer( $row, get_current_user_id() );
     } );
     return is_wp_error( $done ) ? $done : self::terms_response( (string) $request->get_param( 'id' ) );
   }
 
   public function rest_withdraw( WP_REST_Request $request ) {
-    $done = self::change( $request, 'withdraw', function ( array $row ) {
+    $done = self::change_in_person( $request, 'withdraw', function ( array $row ) {
       return Xophz_Compass_Xp_Pacts_Terms::withdraw( $row, get_current_user_id() );
     } );
     return is_wp_error( $done ) ? $done : self::terms_response( (string) $request->get_param( 'id' ) );
+  }
+
+  public function rest_seal( WP_REST_Request $request ) {
+    $took_effect = false;
+    $sealed      = self::change_in_person( $request, '', function ( array $row, array $state ) use ( $request, &$took_effect ) {
+      $result      = Xophz_Compass_Xp_Pacts_Seals::seal( $row, $state, self::params( $request ) );
+      $took_effect = ! is_wp_error( $result ) && $result['took_effect'];
+      return $result;
+    } );
+    if ( is_wp_error( $sealed ) ) {
+      return $sealed;
+    }
+    $sprint_id = (string) $request->get_param( 'id' );
+    if ( $took_effect ) {
+      $user_id = get_current_user_id();
+      do_action( 'xophz_hog_sprint_signed', Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id ), $user_id ), $user_id );
+    }
+    return self::terms_response( $sprint_id );
+  }
+
+  public function rest_decline( WP_REST_Request $request ) {
+    $done = self::change_in_person( $request, 'decline', function ( array $row ) use ( $request ) {
+      return Xophz_Compass_Xp_Pacts_Terms::decline( $row, get_current_user_id(), self::reason( $request ) );
+    } );
+    return is_wp_error( $done ) ? $done : self::terms_response( (string) $request->get_param( 'id' ) );
+  }
+
+  private static function reason( WP_REST_Request $request ): string {
+    $reason = self::params( $request )['reason'] ?? '';
+    return mb_substr( sanitize_textarea_field( is_scalar( $reason ) ? (string) $reason : '' ), 0, 500 );
   }
 
   /** Draft terms for a Sprint from before Pacts. It keeps running as it was until they are sealed. */

@@ -3,8 +3,8 @@
 /**
  * Who may do what on a Hall of the Gods Sprint.
  *
- * A viewer's role comes from the sprint_members table; the owner of the Sprint's Realm and site
- * admins act as lead. Anyone with no role is a stranger to the Sprint: the REST layer answers them
+ * A viewer's role comes from the sprint_members table; the owner of the Sprint's Realm acts as lead.
+ * Site admins act as lead on a Sprint without terms, and only observe a Pact. Anyone with no role is a stranger to the Sprint: the REST layer answers them
  * 404 so a Sprint's existence never leaks across Realms.
  *
  * @package    Xophz_Compass_Xp
@@ -14,6 +14,9 @@
 class Xophz_Compass_Xp_Sprints_Access {
 
   const ROLES = array( 'lead', 'member', 'client_guest' );
+
+  /** A site admin reading a Pact they are not part of. */
+  const OBSERVER = 'observer';
 
   /** Roles that keep a Sprint's money ledger. */
   const LEDGER_ROLES = array( 'lead', 'client_guest' );
@@ -47,7 +50,12 @@ class Xophz_Compass_Xp_Sprints_Access {
       return 'lead';
     }
 
-    return current_user_can( 'manage_options' ) ? 'lead' : null;
+    return current_user_can( 'manage_options' ) ? self::admin_role( $sprint_row ) : null;
+  }
+
+  /** What a site admin who is not part of the Sprint is. Nobody acts in a Pact on others' behalf. */
+  public static function admin_role( array $sprint_row ): string {
+    return '' === (string) $sprint_row['kit'] ? 'lead' : self::OBSERVER;
   }
 
   /** Whether the user has a row in the Sprint's roster (any role). */
@@ -123,7 +131,7 @@ class Xophz_Compass_Xp_Sprints_Access {
    * Load a Sprint and check the current user holds one of the allowed roles.
    *
    * @param string   $sprint_id Sprint id from the route.
-   * @param string[] $allowed   Roles that may act; empty means any role on the Sprint.
+   * @param string[] $allowed   Roles that may act; empty means any role, observers included, so only for reading.
    * @return array{row: array, role: string}|WP_Error
    */
   public static function require_role( string $sprint_id, array $allowed = array() ) {

@@ -395,29 +395,12 @@ class Xophz_Compass_Xp_Sprints_Rest {
     return rest_ensure_response( $blueprint );
   }
 
+  /** One date with no record of what was agreed. Sealing the terms replaced it. */
   public function rest_sign_sprint( WP_REST_Request $request ) {
-    global $wpdb;
-    $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
-    $sprint_id = (string) $request->get_param( 'id' );
-    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead', 'client_guest' ) );
-    if ( is_wp_error( $access ) ) {
-      return $access;
-    }
-
-    $now = current_time( 'mysql' );
-    $wpdb->update(
-      $t['sprints'],
-      array( 'client_signed_at' => $now ),
-      array( 'id' => $sprint_id ),
-      array( '%s' ),
-      array( '%s' )
-    );
-
-    $fresh    = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
-    $hydrated = Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $fresh, get_current_user_id() );
-    do_action( 'xophz_hog_sprint_signed', $hydrated, get_current_user_id() );
-
-    return rest_ensure_response( $hydrated );
+    $access = Xophz_Compass_Xp_Sprints_Access::require_role( (string) $request->get_param( 'id' ) );
+    return is_wp_error( $access )
+      ? $access
+      : new WP_Error( 'sign_replaced', 'Signing is now done by sealing written terms.', array( 'status' => 410 ) );
   }
 
   /**
@@ -487,7 +470,7 @@ class Xophz_Compass_Xp_Sprints_Rest {
     $t         = Xophz_Compass_Xp_Sprints_Schema::table_names();
     $sprint_id = (string) $request->get_param( 'id' );
     $user_id   = get_current_user_id();
-    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, Xophz_Compass_Xp_Sprints_Access::ROLES );
     if ( is_wp_error( $access ) ) {
       return $access;
     }

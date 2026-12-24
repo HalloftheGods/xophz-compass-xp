@@ -31,6 +31,7 @@ import './ledger-confirmation.test.mjs';
 import './pact-chronicle.test.mjs';
 import './pact-terms.test.mjs';
 import './pact-seats.test.mjs';
+import './pact-seals.test.mjs';
 import './party-privacy.test.mjs';
 import './party-code-rotation.test.mjs';
 import './party-rewards.test.mjs';

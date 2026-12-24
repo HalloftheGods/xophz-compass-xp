@@ -133,6 +133,8 @@ const out = runWp(`${PHP_HELPERS}
       foreach ( array( 1, 2 ) as $run ) {
         update_option( Xophz_Compass_Xp_Sprints_Schema::OPTION, '3' );
         ( new Xophz_Compass_Xp_Sprints_Schema() )->maybe_install();
+        // A page load may have finished the upgrade first, which leaves this process a stale copy.
+        wp_cache_delete( Xophz_Compass_Xp_Sprints_Schema::OPTION, 'options' );
         $res['upgrade'][] = array(
           get_option( Xophz_Compass_Xp_Sprints_Schema::OPTION ),
           count( array_keys( $columns(), 'size', true ) ),

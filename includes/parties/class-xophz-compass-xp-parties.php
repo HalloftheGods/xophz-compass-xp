@@ -244,7 +244,7 @@ class Xophz_Compass_Xp_Parties {
         'joined_at' => gmdate( 'c' ),
       ),
     );
-    $milestones = self::sanitize_initial_milestones( $params['milestones'] ?? array() );
+    $milestones = self::sanitize_initial_milestones( $params['milestones'] ?? array(), $user_id );
 
     update_post_meta( $post_id, self::META_REALM, $realm );
     update_post_meta( $post_id, Xophz_Compass_Xp_Party_Sessions::META_ARCHETYPE, $archetype );
@@ -255,7 +255,7 @@ class Xophz_Compass_Xp_Parties {
     update_post_meta( $post_id, self::META_CHECKINS, array() );
     update_post_meta( $post_id, self::META_STATUS, 'recruiting' );
 
-    Xophz_Compass_Xp_Players::add_currency( $user_id, 50, 0, 25 );
+    self::pay_once( $user_id, 50, 25, 'hog_party_create', (string) $post_id, "{$user_id}_" . current_time( 'Y-m-d' ), 'Party created: ' . $title );
     Xophz_Compass_Xp_Players::modify_stat( $user_id, 'parties_created', 1 );
 
     return rest_ensure_response( self::serialize_party( get_post( $post_id ) ) );
@@ -270,20 +270,40 @@ class Xophz_Compass_Xp_Parties {
     $user_id = get_current_user_id();
     $params  = (array) $request->get_json_params();
     $role    = sanitize_text_field( (string) ( $params['role'] ?? 'Builder' ) );
-    $members = self::read_meta_list( $party->ID, self::META_MEMBERS );
-
-    if ( ! self::is_member( $members, $user_id ) ) {
-      $members[] = array(
-        'user_id'   => $user_id,
-        'role'      => $role ? $role : 'Builder',
-        'joined_at' => gmdate( 'c' ),
-      );
-      update_post_meta( $party->ID, self::META_MEMBERS, $members );
-      Xophz_Compass_Xp_Players::add_currency( $user_id, 25, 0, 10 );
-      Xophz_Compass_Xp_Players::modify_stat( $user_id, 'parties_joined', 1 );
-    }
+    self::add_joiner( $party, $user_id, $role ? $role : 'Builder' );
 
     return rest_ensure_response( self::serialize_party( $party ) );
+  }
+
+  /** Puts someone who joined by themselves on the roster. Leaving and rejoining does not pay again. */
+  private static function add_joiner( WP_Post $party, int $user_id, string $role ): void {
+    $members = self::read_meta_list( $party->ID, self::META_MEMBERS );
+    if ( self::is_member( $members, $user_id ) ) {
+      return;
+    }
+    $members[] = array(
+      'user_id'   => $user_id,
+      'role'      => $role,
+      'joined_at' => gmdate( 'c' ),
+    );
+    update_post_meta( $party->ID, self::META_MEMBERS, $members );
+
+    $is_first_time = self::pay_once( $user_id, 25, 10, 'hog_party_join', (string) $party->ID, "{$party->ID}_{$user_id}", 'Joined party: ' . $party->post_title );
+    if ( $is_first_time ) {
+      Xophz_Compass_Xp_Players::modify_stat( $user_id, 'parties_joined', 1 );
+    }
+  }
+
+  /**
+   * Pay a party reward once per $key on this site. Party ids repeat across the network, so the site
+   * id is part of the stored key.
+   *
+   * @return bool False when it had been paid before.
+   */
+  private static function pay_once( int $user_id, int $xp, int $gp, string $source, string $source_id, string $key, string $reason ): bool {
+    $stored_key = "{$source}_" . get_current_blog_id() . "_{$key}";
+    $paid       = Xophz_Compass_Xp_Hog_Rewards::pay( $user_id, $xp, 0, $gp, $source, $source_id, $stored_key, $reason );
+    return ! $paid['duplicate'];
   }
 
   public function rest_join_by_code( WP_REST_Request $request ) {
@@ -295,17 +315,7 @@ class Xophz_Compass_Xp_Parties {
 
     $user_id = get_current_user_id();
     $role    = sanitize_text_field( (string) ( $params['role'] ?? 'Member' ) );
-    $members = self::read_meta_list( $party->ID, self::META_MEMBERS );
-    if ( ! self::is_member( $members, $user_id ) ) {
-      $members[] = array(
-        'user_id'   => $user_id,
-        'role'      => $role ? $role : 'Member',
-        'joined_at' => gmdate( 'c' ),
-      );
-      update_post_meta( $party->ID, self::META_MEMBERS, $members );
-      Xophz_Compass_Xp_Players::add_currency( $user_id, 25, 0, 10 );
-      Xophz_Compass_Xp_Players::modify_stat( $user_id, 'parties_joined', 1 );
-    }
+    self::add_joiner( $party, $user_id, $role ? $role : 'Member' );
 
     return rest_ensure_response( self::serialize_party( $party ) );
   }
@@ -584,6 +594,7 @@ class Xophz_Compass_Xp_Parties {
       'tier'         => $tier,
       'xp'           => self::TIER_REWARDS[ $tier ]['xp'],
       'gp'           => self::TIER_REWARDS[ $tier ]['gp'],
+      'added_by'     => $user_id,
       'completed'    => false,
       'completed_by' => 0,
       'completed_at' => '',
@@ -621,15 +632,11 @@ class Xophz_Compass_Xp_Parties {
       $ms['completed_by'] = $user_id;
       $ms['completed_at'] = gmdate( 'c' );
 
-      $tier   = self::sanitize_tier( (string) ( $ms['tier'] ?? 'small' ) );
-      $reward = self::TIER_REWARDS[ $tier ];
-      foreach ( $members as $member ) {
-        $member_id = (int) ( $member['user_id'] ?? 0 );
-        if ( $member_id <= 0 ) {
-          continue;
-        }
-        Xophz_Compass_Xp_Players::add_currency( $member_id, $reward['xp'], 0, $reward['gp'] );
-        Xophz_Compass_Xp_Players::modify_stat( $member_id, 'shipped', 1 );
+      // Older milestones have no author; they count as the leader's.
+      $author_id    = (int) ( $ms['added_by'] ?? $party->post_author );
+      $earns_reward = $author_id !== $user_id && count( $members ) >= 2;
+      if ( $earns_reward ) {
+        self::pay_milestone( $party, $ms, $members );
       }
       break;
     }
@@ -643,6 +650,22 @@ class Xophz_Compass_Xp_Parties {
     self::refresh_party_status( $party->ID, $milestones );
 
     return rest_ensure_response( self::serialize_party( $party ) );
+  }
+
+  /** Pays every member for a completed milestone and counts it as shipped, once each. */
+  private static function pay_milestone( WP_Post $party, array $milestone, array $members ): void {
+    $reward = self::TIER_REWARDS[ self::sanitize_tier( (string) ( $milestone['tier'] ?? 'small' ) ) ];
+    $mid    = (string) $milestone['id'];
+    foreach ( $members as $member ) {
+      $member_id = (int) ( $member['user_id'] ?? 0 );
+      if ( $member_id <= 0 ) {
+        continue;
+      }
+      $is_first_time = self::pay_once( $member_id, $reward['xp'], $reward['gp'], 'hog_party_ms', $mid, "{$party->ID}_{$mid}_{$member_id}", 'Party milestone: ' . (string) ( $milestone['title'] ?? '' ) );
+      if ( $is_first_time ) {
+        Xophz_Compass_Xp_Players::modify_stat( $member_id, 'shipped', 1 );
+      }
+    }
   }
 
   public function rest_checkin( WP_REST_Request $request ) {
@@ -663,9 +686,10 @@ class Xophz_Compass_Xp_Parties {
       return new WP_Error( 'missing_note', 'Check-in note cannot be empty.', array( 'status' => 400 ) );
     }
 
+    $checkin_id = 'chk_' . substr( md5( uniqid( '', true ) ), 0, 8 );
     $checkins   = self::read_meta_list( $party->ID, self::META_CHECKINS );
     $checkins[] = array(
-      'id'      => 'chk_' . substr( md5( uniqid( '', true ) ), 0, 8 ),
+      'id'      => $checkin_id,
       'user_id' => $user_id,
       'note'    => $note,
       'date'    => gmdate( 'c' ),
@@ -673,7 +697,8 @@ class Xophz_Compass_Xp_Parties {
     $checkins = array_slice( $checkins, -50 );
     update_post_meta( $party->ID, self::META_CHECKINS, $checkins );
 
-    Xophz_Compass_Xp_Players::add_currency( $user_id, 15, 0, 5 );
+    // Every note is kept; only the first in this party each site day pays.
+    self::pay_once( $user_id, 15, 5, 'hog_checkin_party', $checkin_id, "{$party->ID}_{$user_id}_" . current_time( 'Y-m-d' ), 'Party check-in: ' . $party->post_title );
     Xophz_Compass_Xp_Players::modify_stat( $user_id, 'checkins', 1 );
     self::advance_streak( $user_id );
 
@@ -921,7 +946,7 @@ class Xophz_Compass_Xp_Parties {
     return array_slice( array_values( array_unique( $clean ) ), 0, 8 );
   }
 
-  private static function sanitize_initial_milestones( $raw ): array {
+  private static function sanitize_initial_milestones( $raw, int $author_id ): array {
     if ( ! is_array( $raw ) ) {
       return array();
     }
@@ -938,6 +963,7 @@ class Xophz_Compass_Xp_Parties {
         'tier'         => $tier,
         'xp'           => self::TIER_REWARDS[ $tier ]['xp'],
         'gp'           => self::TIER_REWARDS[ $tier ]['gp'],
+        'added_by'     => $author_id,
         'completed'    => false,
         'completed_by' => 0,
         'completed_at' => '',

@@ -509,7 +509,7 @@ class Xophz_Compass_Xp_Sprints_Store {
     );
   }
 
-  private static function public_name( int $user_id ): string {
+  public static function public_name( int $user_id ): string {
     $user = get_userdata( $user_id );
     return $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Member #' . $user_id;
   }

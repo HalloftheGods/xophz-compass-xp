@@ -96,6 +96,8 @@ class Xophz_Compass_Xp_Key_Scopes {
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/ledger' => array( 'POST' => self::BANK ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/ledger/(?P<eid>[a-zA-Z0-9_-]+)/confirm' => array( 'POST' => self::BANK ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/checkin' => array( 'POST' => self::WRITE ),
+    '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/chronicle' => array( 'GET' => self::READ ),
+    '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/chronicle/verify' => array( 'GET' => self::READ ),
   );
 
   /** The request authenticated by an API key in this PHP process, and that key's stored scopes. */

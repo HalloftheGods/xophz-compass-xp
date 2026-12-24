@@ -10,7 +10,7 @@
 
 class Xophz_Compass_Xp_Sprints_Schema {
 
-  const VERSION = '4';
+  const VERSION = '5';
   const OPTION  = 'hog_sprints_db_version';
 
   private $plugin_name;
@@ -80,7 +80,7 @@ class Xophz_Compass_Xp_Sprints_Schema {
   blueprint_id char(36) DEFAULT NULL,
   title varchar(191) NOT NULL,
   status varchar(20) NOT NULL DEFAULT 'active',
-  target_date date NOT NULL,
+  target_date date DEFAULT NULL,
   checkin_cadence varchar(100) DEFAULT 'Daily',
   billing_type varchar(20) NOT NULL DEFAULT 'none',
   budget_cents bigint(20) NOT NULL DEFAULT 0,
@@ -90,6 +90,13 @@ class Xophz_Compass_Xp_Sprints_Schema {
   qb_deal_id bigint(20) unsigned DEFAULT 0,
   qb_contact_id bigint(20) unsigned DEFAULT 0,
   party_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  kit varchar(32) NOT NULL DEFAULT '',
+  sealed_version int(11) NOT NULL DEFAULT 0,
+  offered_version int(11) NOT NULL DEFAULT 0,
+  chronicle_seq int(11) NOT NULL DEFAULT 0,
+  chronicle_hash char(64) NOT NULL DEFAULT '',
+  ended_by bigint(20) unsigned NOT NULL DEFAULT 0,
+  ended_reason varchar(500) NOT NULL DEFAULT '',
   created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY  (id),
   UNIQUE KEY invite_code (invite_code),
@@ -112,6 +119,7 @@ class Xophz_Compass_Xp_Sprints_Schema {
   token varchar(64) NOT NULL,
   sprint_id char(36) NOT NULL,
   role varchar(24) NOT NULL DEFAULT 'member',
+  seat_id varchar(16) NOT NULL DEFAULT '',
   max_uses int(11) NOT NULL DEFAULT 1,
   uses int(11) NOT NULL DEFAULT 0,
   expires_at datetime DEFAULT NULL,
@@ -126,6 +134,8 @@ class Xophz_Compass_Xp_Sprints_Schema {
   id char(36) NOT NULL,
   sprint_id char(36) NOT NULL,
   assignee_id bigint(20) unsigned DEFAULT 0,
+  promise_id varchar(16) NOT NULL DEFAULT '',
+  accepter_id bigint(20) unsigned NOT NULL DEFAULT 0,
   title varchar(255) NOT NULL,
   size varchar(12) NOT NULL DEFAULT '',
   xp_value int(11) NOT NULL DEFAULT 100,
@@ -159,6 +169,7 @@ class Xophz_Compass_Xp_Sprints_Schema {
   confirmation varchar(16) NOT NULL DEFAULT 'legacy',
   confirmed_by bigint(20) unsigned NOT NULL DEFAULT 0,
   confirmed_at datetime DEFAULT NULL,
+  reverses_id char(36) NOT NULL DEFAULT '',
   created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY  (id),
   KEY sprint_id (sprint_id),
@@ -195,6 +206,12 @@ class Xophz_Compass_Xp_Sprints_Schema {
     $charset = $wpdb->get_charset_collate();
     foreach ( self::tables( $wpdb->prefix, $charset ) as $sql ) {
       dbDelta( $sql );
+    }
+
+    // dbDelta never changes whether a column can be empty. A Pact may have no target date.
+    $t = self::table_names();
+    if ( 'NO' === $wpdb->get_var( "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '{$t['sprints']}' AND COLUMN_NAME = 'target_date'" ) ) {
+      $wpdb->query( "ALTER TABLE {$t['sprints']} MODIFY target_date date DEFAULT NULL" );
     }
 
     update_option( self::OPTION, self::VERSION, false );

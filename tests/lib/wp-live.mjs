@@ -30,6 +30,7 @@ export const PHP_HELPERS = `
   global $wpdb;
   $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
   Xophz_Compass_Xp_Sprints_Schema::install();
+  Xophz_Compass_Xp_Pacts_Schema::install();
   $mk = function ( $name ) {
     $id = wp_insert_user( array( 'user_login' => 'xptest_' . $name . '_' . wp_rand(), 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
     if ( is_wp_error( $id ) ) { throw new Exception( $id->get_error_message() ); }
@@ -48,6 +49,7 @@ export const PHP_HELPERS = `
       foreach ( array( 'sprint_invites', 'quests', 'sprint_ledger', 'sprint_checkins', 'sprint_members' ) as $table ) {
         $wpdb->delete( $t[ $table ], array( 'sprint_id' => $sid ) );
       }
+      foreach ( Xophz_Compass_Xp_Pacts_Schema::table_names() as $table ) { $wpdb->delete( $table, array( 'sprint_id' => $sid ) ); }
       $wpdb->delete( $t['sprints'], array( 'id' => $sid ) );
     }
     foreach ( $party_ids as $pid ) { wp_delete_post( $pid, true ); }

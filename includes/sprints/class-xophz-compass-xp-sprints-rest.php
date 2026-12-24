@@ -188,9 +188,7 @@ class Xophz_Compass_Xp_Sprints_Rest {
       return new WP_Error( 'xp_forge_party_forbidden', 'You can only link a sprint to a party you lead.', array( 'status' => 403 ) );
     }
 
-    $is_saved = false !== $wpdb->insert(
-      $t['sprints'],
-      array(
+    $sprint = array(
         'id'              => $sprint_id,
         'realm_id'        => $realm_id,
         'blueprint_id'    => $blueprint ? $blueprint['id'] : null,
@@ -206,21 +204,21 @@ class Xophz_Compass_Xp_Sprints_Rest {
         'qb_contact_id'   => max( 0, (int) ( $params['qb_contact_id'] ?? 0 ) ),
         'party_id'        => $party_id,
         'created_at'      => current_time( 'mysql' ),
-      ),
-      array( '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%s', '%d', '%d', '%d', '%s' )
     );
-
-    $wpdb->insert(
-      $t['sprint_members'],
-      array(
-        'sprint_id'            => $sprint_id,
-        'user_id'              => $user_id,
-        'role'                 => 'lead',
-        'payout_split_percent' => 0,
-        'joined_at'            => current_time( 'mysql' ),
-      ),
-      array( '%s', '%d', '%s', '%d', '%s' )
+    $created = Xophz_Compass_Xp_Pacts_Chronicle::transact(
+      $sprint_id,
+      function () use ( $sprint_id, $user_id ) {
+        self::insert_lead( $sprint_id, $user_id );
+        return Xophz_Compass_Xp_Pacts_Chronicle::append( $sprint_id, $user_id, 'created', array() );
+      },
+      function () use ( $sprint, $t, $wpdb ) {
+        Xophz_Compass_Xp_Pacts_Chronicle::must( $wpdb->insert( $t['sprints'], $sprint ) );
+      }
     );
+    if ( is_wp_error( $created ) ) {
+      return $created;
+    }
+    $is_saved = true;
 
     $seed_quests  = $sent_quests ?? ( $blueprint['template']['quests'] ?? array() );
     $quest_titles = array();
@@ -265,6 +263,15 @@ class Xophz_Compass_Xp_Sprints_Rest {
     do_action( 'xophz_hog_sprint_created', $hydrated, $user_id );
 
     return rest_ensure_response( $hydrated );
+  }
+
+  private static function insert_lead( string $sprint_id, int $user_id ): void {
+    global $wpdb;
+    $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
+    Xophz_Compass_Xp_Pacts_Chronicle::must( $wpdb->insert(
+      $t['sprint_members'],
+      array( 'sprint_id' => $sprint_id, 'user_id' => $user_id, 'role' => 'lead', 'payout_split_percent' => 0, 'joined_at' => current_time( 'mysql' ) )
+    ) );
   }
 
   public function rest_update_sprint( WP_REST_Request $request ) {

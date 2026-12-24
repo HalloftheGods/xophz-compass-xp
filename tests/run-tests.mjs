@@ -28,6 +28,7 @@ import './sprint-access-gaps.test.mjs';
 import './hog-rewards.test.mjs';
 import './quest-acceptance.test.mjs';
 import './ledger-confirmation.test.mjs';
+import './pact-chronicle.test.mjs';
 import './party-privacy.test.mjs';
 import './party-code-rotation.test.mjs';
 import './party-rewards.test.mjs';

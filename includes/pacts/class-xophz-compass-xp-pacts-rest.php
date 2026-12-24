@@ -63,15 +63,9 @@ class Xophz_Compass_Xp_Pacts_Rest {
     return is_array( $params ) ? $params : array();
   }
 
-  /** Agreeing is something a person does while signed in, never an API key or application password. */
-  private static function session_error( WP_REST_Request $request ): ?WP_Error {
-    $is_remote = Xophz_Compass_Xp_Key_Scopes::is_key_request( $request ) || null !== rest_get_authenticated_app_password();
-    return $is_remote ? new WP_Error( 'key_session_required', 'Sign in to the Hall to do this yourself.', array( 'status' => 403 ) ) : null;
-  }
-
   /** change(), for things only a person signed in to the Hall can do. */
   private static function change_in_person( WP_REST_Request $request, string $action, callable $work ) {
-    return self::session_error( $request ) ?? self::change( $request, $action, $work );
+    return Xophz_Compass_Xp_Pacts_In_Person::refusal( $request ) ?? self::change( $request, $action, $work );
   }
 
   /**
@@ -302,7 +296,18 @@ class Xophz_Compass_Xp_Pacts_Rest {
     }
     Xophz_Compass_Xp_Pacts_Chronicle::ensure_opened( $access['row'] );
     $events = Xophz_Compass_Xp_Pacts_Chronicle::list( (string) $access['row']['id'], max( 0, (int) $request->get_param( 'before' ) ), (int) ( $request->get_param( 'limit' ) ?: 50 ) );
-    return rest_ensure_response( array( 'events' => $events ) );
+    return rest_ensure_response( array( 'events' => self::sees_money( $access ) ? $events : array_map( array( __CLASS__, 'without_amount' ), $events ) ) );
+  }
+
+  private static function sees_money( array $access ): bool {
+    $user_id = get_current_user_id();
+    $realm   = Xophz_Compass_Xp_Sprints_Store::get_realm( (string) $access['row']['realm_id'] );
+    return Xophz_Compass_Xp_Sprints_Access::sees_ledger( $realm, $user_id, $access['role'], Xophz_Compass_Xp_Sprints_Access::is_party( $access['row'], $user_id ) );
+  }
+
+  private static function without_amount( array $event ): array {
+    unset( $event['payload']['amount_cents'] );
+    return $event;
   }
 
   public function rest_verify_chronicle( WP_REST_Request $request ) {

@@ -220,6 +220,16 @@ class Xophz_Compass_Xp_Pacts_Terms {
     return is_array( $row ) ? self::format( $row ) : null;
   }
 
+  /** @return array<int, string> By version, worked out from the saved words, not the saved fingerprint. */
+  public static function fingerprints( string $sprint_id ): array {
+    global $wpdb;
+    $p    = Xophz_Compass_Xp_Pacts_Schema::table_names();
+    $rows = $wpdb->get_results( $wpdb->prepare( "SELECT version, terms_json FROM {$p['terms']} WHERE sprint_id = %s", $sprint_id ), ARRAY_A );
+    return array_map( function ( $json ) {
+      return hash( 'sha256', $json );
+    }, array_column( $rows, 'terms_json', 'version' ) );
+  }
+
   /** The version in force and the one being written or offered, either of which may be null. */
   public static function current( string $sprint_id ): array {
     global $wpdb;

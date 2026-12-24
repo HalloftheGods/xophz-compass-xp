@@ -156,9 +156,9 @@ class Xophz_Compass_Xp_Pacts_Chronicle {
   }
 
   /**
-   * Check the whole chain.
+   * Check the whole chain, and that the terms it names still say what was offered and sealed.
    *
-   * @return array{ok:bool, broken_at:?int, count:int} broken_at is the first number changed or missing.
+   * @return array{ok:bool, broken_at:?int, count:int} broken_at is the first number that no longer holds.
    */
   public static function verify( string $sprint_id ): array {
     global $wpdb;
@@ -167,11 +167,12 @@ class Xophz_Compass_Xp_Pacts_Chronicle {
     $row    = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
     $prev   = self::FIRST_HASH;
     $count  = count( $events );
+    $terms  = Xophz_Compass_Xp_Pacts_Terms::fingerprints( $sprint_id );
 
     foreach ( $events as $index => $event ) {
       $is_next   = (int) $event['seq'] === $index + 1;
       $is_intact = $is_next && $event['prev_hash'] === $prev && hash_equals( self::hash_event( $prev, $event ), (string) $event['hash'] );
-      if ( ! $is_intact ) {
+      if ( ! $is_intact || ! self::terms_hold( $event, $terms ) ) {
         return array( 'ok' => false, 'broken_at' => $index + 1, 'count' => $count );
       }
       $prev = (string) $event['hash'];
@@ -180,6 +181,13 @@ class Xophz_Compass_Xp_Pacts_Chronicle {
     $expected = $row ? (int) $row['chronicle_seq'] : 0;
     $is_whole = $expected === $count && ( 0 === $count || ( $row && $row['chronicle_hash'] === $prev ) );
     return array( 'ok' => $is_whole, 'broken_at' => $is_whole ? null : min( $expected, $count ) + 1, 'count' => $count );
+  }
+
+  /** Whether the terms an event names, if any, are still the ones it was about. */
+  private static function terms_hold( array $event, array $fingerprints ): bool {
+    $payload = (array) json_decode( (string) $event['payload_json'], true );
+    return ! isset( $payload['version'], $payload['fingerprint'] )
+      || ( $fingerprints[ (int) $payload['version'] ] ?? '' ) === $payload['fingerprint'];
   }
 
   /** Newest first. $before_seq 0 starts at the latest. */

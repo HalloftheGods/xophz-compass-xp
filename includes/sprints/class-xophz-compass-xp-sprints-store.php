@@ -416,10 +416,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       }
     }
 
-    $can_view_ledger = $is_party
-      || in_array( $resolved_role, Xophz_Compass_Xp_Sprints_Access::LEDGER_ROLES, true )
-      || ( $realm && (int) $realm['owner_id'] === $viewer_id )
-      || current_user_can( 'manage_options' );
+    $can_view_ledger = Xophz_Compass_Xp_Sprints_Access::sees_ledger( $realm, $viewer_id, $resolved_role, $is_party );
 
     $ledger_entries = array();
     $ledger_summary = null;

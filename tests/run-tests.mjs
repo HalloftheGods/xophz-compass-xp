@@ -35,6 +35,8 @@ import './pact-seals.test.mjs';
 import './pact-proof-disputes.test.mjs';
 import './pact-ending.test.mjs';
 import './pact-api.test.mjs';
+import './pact-handshake.test.mjs';
+import './pact-safety.test.mjs';
 import './party-privacy.test.mjs';
 import './party-code-rotation.test.mjs';
 import './party-rewards.test.mjs';

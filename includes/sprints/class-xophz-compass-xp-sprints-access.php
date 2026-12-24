@@ -105,6 +105,14 @@ class Xophz_Compass_Xp_Sprints_Access {
     return $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$p['seats']} WHERE sprint_id = %s AND user_id = %d AND is_pending = 0", $sprint_row['id'], $user_id ) ) ? 'party' : 'outsider';
   }
 
+  /** Whether they can see the money: whoever keeps the ledger or is bound by the terms, the Realm's owner and site admins. */
+  public static function sees_ledger( ?array $realm, int $user_id, string $role, bool $is_party ): bool {
+    return $is_party
+      || in_array( $role, self::LEDGER_ROLES, true )
+      || ( $realm && (int) $realm['owner_id'] === $user_id )
+      || current_user_can( 'manage_options' );
+  }
+
   /** Finished by the only person on the roster. False for Quests verified before this was recorded. */
   public static function is_self_accepted( array $quest ): bool {
     $accepted_by = (int) $quest['accepted_by'];

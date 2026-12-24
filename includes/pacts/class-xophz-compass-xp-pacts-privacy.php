@@ -88,6 +88,13 @@ class Xophz_Compass_Xp_Pacts_Privacy {
          SET q.sent_back_reason = '' WHERE q.sent_back_reason <> ''",
         $user->ID
       ) );
+      // And of the link last handed in.
+      $removed += (int) $wpdb->query( $wpdb->prepare(
+        "UPDATE {$t['quests']} q LEFT JOIN {$p['proofs']} w ON w.quest_id = q.id AND w.user_id = %d AND w.url = q.vault_asset_url
+         SET q.vault_asset_url = '' WHERE q.vault_asset_url <> '' AND ( w.id IS NOT NULL OR q.submitted_by = %d )",
+        $user->ID,
+        $user->ID
+      ) );
       foreach ( self::texts() as list( , $table, $column, $blank ) ) {
         $removed += (int) $wpdb->update( $table, $blank, array( $column => $user->ID ) );
       }

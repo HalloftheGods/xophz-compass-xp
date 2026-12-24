@@ -310,10 +310,6 @@ class Xophz_Compass_Xp_Sprints_Rest {
     }
 
     $params  = $request->get_json_params() ?: $request->get_params();
-    $locked  = self::agreed_fields_error( $access['row'], $params );
-    if ( $locked ) {
-      return $locked;
-    }
     $data    = array();
     $formats = array();
 
@@ -338,8 +334,16 @@ class Xophz_Compass_Xp_Sprints_Rest {
       $formats[]            = '%d';
     }
 
-    if ( ! empty( $data ) ) {
-      $wpdb->update( $t['sprints'], $data, array( 'id' => $sprint_id ), $formats, array( '%s' ) );
+    // Checked on the locked row, so an edit cannot slip in while the terms take effect.
+    $saved = Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function ( array $row ) use ( $wpdb, $t, $params, $data, $formats ) {
+      $refusal = self::agreed_fields_error( $row, $params );
+      if ( $refusal || empty( $data ) ) {
+        return $refusal ?? true;
+      }
+      return Xophz_Compass_Xp_Pacts_Chronicle::must( $wpdb->update( $t['sprints'], $data, array( 'id' => $row['id'] ), $formats, array( '%s' ) ) );
+    }, null, true );
+    if ( is_wp_error( $saved ) ) {
+      return $saved;
     }
 
     $fresh = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
@@ -348,12 +352,11 @@ class Xophz_Compass_Xp_Sprints_Rest {
 
   /** What a Pact agrees to changes only through its terms. A finished one can still be put away. */
   private static function agreed_fields_error( array $row, array $params ): ?WP_Error {
+    $is_touched = array_intersect_key( $params, array_flip( array( 'title', 'status', 'target_date', 'billing_type', 'budget_cents' ) ) );
     if ( Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row ) ) {
-      $only_archives = array( 'archived' ) === array_values( array_intersect_key( $params, array_flip( array( 'title', 'status', 'target_date', 'billing_type', 'budget_cents' ) ) ) );
-      return $only_archives ? null : Xophz_Compass_Xp_Pacts_Chronicle::finished_error();
+      return array( 'status' => 'archived' ) === $is_touched ? null : Xophz_Compass_Xp_Pacts_Chronicle::finished_error();
     }
     $is_governed = '' !== (string) $row['kit'] && ( (int) $row['sealed_version'] > 0 || in_array( $row['status'], array( 'draft', 'offered' ), true ) );
-    $is_touched  = array_intersect_key( $params, array_flip( array( 'title', 'status', 'target_date', 'billing_type', 'budget_cents' ) ) );
     return $is_governed && $is_touched
       ? new WP_Error( 'pact_sealed', 'This is part of the terms. Change it there, so everyone can agree to it.', array( 'status' => 409 ) )
       : null;

@@ -31,6 +31,11 @@ class Xophz_Compass_Xp_Sprints_Access {
     if ( $user_id <= 0 ) {
       return null;
     }
+    return self::own_role( $sprint_row, $user_id ) ?? ( current_user_can( 'manage_options' ) ? self::admin_role( $sprint_row ) : null );
+  }
+
+  /** The role they hold themselves, on the roster or as the Realm's owner. */
+  public static function own_role( array $sprint_row, int $user_id ): ?string {
 
     global $wpdb;
     $t    = Xophz_Compass_Xp_Sprints_Schema::table_names();
@@ -46,11 +51,7 @@ class Xophz_Compass_Xp_Sprints_Access {
     }
 
     $realm = Xophz_Compass_Xp_Sprints_Store::get_realm( (string) $sprint_row['realm_id'] );
-    if ( $realm && (int) $realm['owner_id'] === $user_id ) {
-      return 'lead';
-    }
-
-    return current_user_can( 'manage_options' ) ? self::admin_role( $sprint_row ) : null;
+    return $realm && (int) $realm['owner_id'] === $user_id ? 'lead' : null;
   }
 
   /** What a site admin who is not part of the Sprint is. Nobody acts in a Pact on others' behalf. */

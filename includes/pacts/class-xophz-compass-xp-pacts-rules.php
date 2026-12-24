@@ -13,9 +13,14 @@ class Xophz_Compass_Xp_Pacts_Rules {
   const ACTIONS = array( 'edit_terms', 'offer', 'withdraw', 'seal', 'decline', 'invite_seat', 'propose_change', 'dispute', 'confirm_outcome', 'close', 'end', 'write_it_up' );
 
   /** Everything the rules look at, for one Pact and one person. */
-  public static function state( array $row, int $user_id, ?string $role = null ): array {
-    $role = $role ?? (string) Xophz_Compass_Xp_Sprints_Access::viewer_role( $row, $user_id );
+  public static function state( array $row, int $user_id ): array {
+    $role = self::rule_role( Xophz_Compass_Xp_Sprints_Access::own_role( $row, $user_id ) );
     return self::states( array( $row ), $user_id, array( $row['id'] => $role ) )[ $row['id'] ];
+  }
+
+  /** The role these rules see: people's own. An admin only ever observes, older Sprints included. */
+  public static function rule_role( ?string $own_role ): string {
+    return $own_role ?? ( current_user_can( 'manage_options' ) ? Xophz_Compass_Xp_Sprints_Access::OBSERVER : '' );
   }
 
   /**

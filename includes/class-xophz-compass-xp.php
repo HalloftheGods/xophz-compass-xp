@@ -172,6 +172,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/skills/class-xophz-compass-xp-skills-schema.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/skills/class-xophz-compass-xp-skills-rest.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-store.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-batch.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-hog-rewards.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-questsbook-bridge.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-access.php';
@@ -180,7 +181,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-realms-rest.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-quests-rest.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/sprints/class-xophz-compass-xp-sprints-ledger-rest.php';
-    foreach ( array( 'schema', 'chronicle', 'kits', 'terms', 'seats', 'seals', 'lifecycle', 'proofs', 'disputes', 'rules', 'rest' ) as $pact_part ) {
+    foreach ( array( 'schema', 'chronicle', 'kits', 'terms', 'seats', 'seals', 'lifecycle', 'proofs', 'disputes', 'rules', 'view', 'needs', 'privacy', 'rest' ) as $pact_part ) {
       require_once plugin_dir_path( dirname( __FILE__ ) ) . "includes/pacts/class-xophz-compass-xp-pacts-{$pact_part}.php";
     }
 
@@ -258,6 +259,7 @@ class Xophz_Compass_Xp extends Xophz_Compass_Plugin_Base {
     $this->define_class_hooks( 'Xophz_Compass_Xp_Sprints_Invites' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Pacts_Schema' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Pacts_Rest' );
+    $this->define_class_hooks( 'Xophz_Compass_Xp_Pacts_Privacy' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Skills_Schema' );
     $this->define_class_hooks( 'Xophz_Compass_Xp_Skills_Rest' );
   } 

@@ -41,6 +41,9 @@ const out = runWp(`${PHP_HELPERS}${PACT_HELPERS}
     $res['proofs'] = array_map( function ( $x ) { return array( $x['note'], $x['url'], $x['result'], $x['reason'] ); }, $rec['proofs'] );
     $res['locked'] = $err( $post( $lead, $sid, '/terms', $terms( array( 'promises' => array( array( 'what' => 'Bake a bun' ) + $p1 ) ) ) ) );
 
+    $res['others_can_change'] = $post( $lead, $sid, '/terms', $terms( array( 'title' => 'Changed', 'promises' => array( $p1, array( 'id' => 'p2', 'what' => 'Deliver it warm' ) + $p1 ) ) ) )['status'];
+    $post( $lead, $sid, '/terms/withdraw' );
+
     // Disputes, with two seats.
     $open = function ( $as, $body ) use ( $post, $sid ) { return $post( $as, $sid, '/disputes', $body ); };
     $act  = function ( $as, $id, $what, $body = array() ) use ( $post, $sid ) { return $post( $as, $sid, "/disputes/{$id}/{$what}", $body ); };
@@ -88,7 +91,10 @@ describe('Pact proof', () => {
     assert.deepEqual(out.unpaid, [200, 0, 'verified']);
     assert.deepEqual(out.paid_later, [200, 150, [409, 'not_submitted'], 150]);
   });
-  it('never changes an accepted promise', () => assert.deepEqual(out.locked, [409, 'promise_accepted']));
+  it('never changes an accepted promise, but leaves the rest open to change', () => {
+    assert.deepEqual(out.locked, [409, 'promise_accepted']);
+    assert.equal(out.others_can_change, 200);
+  });
 });
 
 describe('Pact disputes', () => {
@@ -106,7 +112,7 @@ describe('Pact disputes', () => {
   it('cannot be settled around whoever raised it', () => assert.deepEqual(out.three, [no, 'resolved']));
   it('is all in an unbroken Chronicle', () => {
     assert.deepEqual(out.chain, [true, true]);
-    assert.deepEqual(out.events.slice(-10), ['submitted', 'sent_back', 'submitted', 'accepted', 'dispute_opened', 'resolution_proposed', 'resolution_proposed', 'dispute_resolved', 'dispute_opened', 'dispute_withdrawn']);
+    assert.deepEqual(out.events.slice(-11), ['submitted', 'sent_back', 'submitted', 'accepted', 'withdrawn', 'dispute_opened', 'resolution_proposed', 'resolution_proposed', 'dispute_resolved', 'dispute_opened', 'dispute_withdrawn']);
   });
 });
 

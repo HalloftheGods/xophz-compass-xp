@@ -28,6 +28,7 @@ class Xophz_Compass_Xp_Pacts_Rest {
 
   public function register_routes(): void {
     $this->route( 'GET', '/pact-kits', 'rest_kits' );
+    $this->route( 'GET', '/pacts/needs-me', 'rest_needs_me' );
     $this->route( 'GET', self::SPRINT . '/terms', 'rest_terms' );
     $this->route( 'POST', self::SPRINT . '/terms', 'rest_save_terms' );
     $this->route( 'GET', self::SPRINT . '/terms/(?P<version>[0-9]+)', 'rest_terms_version' );
@@ -100,6 +101,10 @@ class Xophz_Compass_Xp_Pacts_Rest {
     return rest_ensure_response( array( 'kits' => Xophz_Compass_Xp_Pacts_Kits::all() ) );
   }
 
+  public function rest_needs_me() {
+    return rest_ensure_response( Xophz_Compass_Xp_Pacts_Needs::of( get_current_user_id() ) );
+  }
+
   public function rest_terms( WP_REST_Request $request ) {
     $access = Xophz_Compass_Xp_Sprints_Access::require_role( (string) $request->get_param( 'id' ) );
     return is_wp_error( $access ) ? $access : self::terms_response( (string) $access['row']['id'] );
@@ -114,32 +119,9 @@ class Xophz_Compass_Xp_Pacts_Rest {
       'sealed'  => $current['sealed'],
       'open'    => $open,
       'changes' => $open && $current['sealed'] ? Xophz_Compass_Xp_Pacts_Terms::diff( $current['sealed']['terms'], $open['terms'] ) : array(),
-      'seats'   => self::seats( $state ),
+      'seats'   => Xophz_Compass_Xp_Pacts_View::seats( $state ),
       'can'     => Xophz_Compass_Xp_Pacts_Rules::can( $state ),
     ) );
-  }
-
-  /** The table as people see it. `sealed` is about the offered version, or the one in force. */
-  public static function seats( array $state ): array {
-    $row     = $state['row'];
-    $version = (int) $row['offered_version'] ?: (int) $row['sealed_version'];
-    $is_lead = 'lead' === $state['role'] && ! Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row );
-    return array_map( function ( $seat ) use ( $state, $row, $version, $is_lead ) {
-      $user_id  = (int) $seat['user_id'];
-      $seal     = $state['seals'][ $version ][ $seat['seat_id'] ] ?? null;
-      $is_bound = $seal || ( (int) $row['sealed_version'] > 0 && ! (int) $seat['is_pending'] );
-      return array(
-        'id'         => (string) $seat['seat_id'],
-        'label'      => (string) $seat['label'],
-        'user_id'    => $user_id,
-        'name'       => $user_id ? Xophz_Compass_Xp_Sprints_Store::public_name( $user_id ) : '',
-        'is_pending' => (bool) (int) $seat['is_pending'],
-        'sealed'     => null !== $seal,
-        'sealed_at'  => $seal ? mysql_to_rfc3339( $seal['sealed_at'] ) . 'Z' : null,
-        'typed_name' => $seal ? (string) $seal['typed_name'] : '',
-        'can_clear'  => $is_lead && $user_id > 0 && ! $is_bound,
-      );
-    }, $state['seats'] );
   }
 
   public function rest_terms_version( WP_REST_Request $request ) {

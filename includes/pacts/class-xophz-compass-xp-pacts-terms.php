@@ -261,7 +261,10 @@ class Xophz_Compass_Xp_Pacts_Terms {
     $before = array_column( $sealed['terms']['promises'], null, 'id' );
     $after  = array_column( $terms['promises'], null, 'id' );
     foreach ( $accepted as $id ) {
-      if ( isset( $before[ $id ] ) && ( $after[ $id ] ?? null ) !== $before[ $id ] ) {
+      // Saved terms come back with their fields in another order, so compare them the way seals do.
+      $is_same = isset( $before[ $id ], $after[ $id ] )
+        && Xophz_Compass_Xp_Pacts_Chronicle::canonical_json( $before[ $id ] ) === Xophz_Compass_Xp_Pacts_Chronicle::canonical_json( $after[ $id ] );
+      if ( isset( $before[ $id ] ) && ! $is_same ) {
         return new WP_Error( 'promise_accepted', 'A promise that was already accepted cannot be changed or removed.', array( 'status' => 409, 'promise_id' => $id ) );
       }
     }

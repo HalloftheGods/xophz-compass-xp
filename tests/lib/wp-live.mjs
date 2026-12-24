@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 /** Run PHP inside WordPress and return the value it printed on its last `JSON:` line. */
 export function runWp(code) {
   const res = spawnSync('docker', ['exec', 'u-wordpress', 'wp', '--allow-root', 'eval', code], { encoding: 'utf8', timeout: 300000 });
-  if (res.status !== 0) throw new Error(`wp eval failed: ${res.stderr || res.stdout}`);
+  if (res.status !== 0) throw new Error(`wp eval failed (${res.error?.code ?? res.status}): ${res.stderr}\n${res.stdout}`);
   const line = res.stdout.split('\n').reverse().find((l) => l.startsWith('JSON:'));
   if (!line) throw new Error(`no JSON line in: ${res.stdout}`);
   return JSON.parse(line.slice(5));
@@ -45,6 +45,7 @@ export const PHP_HELPERS = `
   };
   $cleanup = function ( $user_ids, $sprint_ids = array(), $party_ids = array() ) use ( $wpdb, $t ) {
     require_once ABSPATH . 'wp-admin/includes/user.php';
+    wp_set_current_user( 0 ); // WPMU DEV Dashboard refuses to delete the admin who is signed in.
     foreach ( $sprint_ids as $sid ) {
       foreach ( array( 'sprint_invites', 'quests', 'sprint_ledger', 'sprint_checkins', 'sprint_members' ) as $table ) {
         $wpdb->delete( $t[ $table ], array( 'sprint_id' => $sid ) );

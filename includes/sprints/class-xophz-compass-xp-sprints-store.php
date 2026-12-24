@@ -188,6 +188,19 @@ class Xophz_Compass_Xp_Sprints_Store {
     return is_array( $row ) ? self::format_realm( $row ) : null;
   }
 
+  /** @return array<string, array> Realms by id. */
+  public static function get_realms( array $ids ): array {
+    $ids = array_values( array_unique( array_map( 'strval', $ids ) ) );
+    if ( empty( $ids ) ) {
+      return array();
+    }
+    global $wpdb;
+    $t     = Xophz_Compass_Xp_Sprints_Schema::table_names();
+    $marks = implode( ',', array_fill( 0, count( $ids ), '%s' ) );
+    $rows  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['realms']} WHERE id IN ({$marks})", $ids ), ARRAY_A );
+    return array_column( array_map( array( __CLASS__, 'format_realm' ), $rows ), null, 'id' );
+  }
+
   public static function create_realm( array $input ): array {
     global $wpdb;
     $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
@@ -332,14 +345,11 @@ class Xophz_Compass_Xp_Sprints_Store {
              ORDER BY s.created_at DESC";
     $rows = $wpdb->get_results( $wpdb->prepare( $sql, ...$params ), ARRAY_A );
 
-    $result = array();
-    foreach ( is_array( $rows ) ? $rows : array() as $row ) {
-      $hydrated = self::hydrate_sprint( $row, $user_id );
-      if ( $hydrated ) {
-        $result[] = $hydrated;
-      }
-    }
-    return $result;
+    $rows   = is_array( $rows ) ? $rows : array();
+    $loaded = Xophz_Compass_Xp_Sprints_Batch::load( $rows, $user_id );
+    return array_map( function ( $row ) use ( $user_id, $loaded ) {
+      return self::hydrate_sprint( $row, $user_id, $loaded[ $row['id'] ] );
+    }, $rows );
   }
 
   public static function get_sprint_row( string $sprint_id ): ?array {
@@ -359,41 +369,22 @@ class Xophz_Compass_Xp_Sprints_Store {
     return is_array( $row ) ? $row : null;
   }
 
-  public static function hydrate_sprint( array $row, int $viewer_id ): ?array {
-    global $wpdb;
-    $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
-
-    $sprint_id = (string) $row['id'];
-    $realm     = self::get_realm( (string) $row['realm_id'] );
-
-    $member_rows = $wpdb->get_results(
-      $wpdb->prepare( "SELECT * FROM {$t['sprint_members']} WHERE sprint_id = %s ORDER BY joined_at ASC", $sprint_id ),
-      ARRAY_A
-    );
-
-    $members          = array();
-    $viewer_role      = null;
-    $is_realm_owner   = $realm && (int) $realm['owner_id'] === $viewer_id;
-
-    foreach ( is_array( $member_rows ) ? $member_rows : array() as $m ) {
-      $uid = (int) $m['user_id'];
-      if ( $uid === $viewer_id ) {
-        $viewer_role = (string) $m['role'];
-      }
-      $members[] = self::format_member( $m );
-    }
-
-    // Callers gate on membership first; a stranger who still reaches here is shown as a guest.
-    $resolved_role = $viewer_role
-      ?? ( $is_realm_owner ? 'lead' : ( current_user_can( 'manage_options' ) ? Xophz_Compass_Xp_Sprints_Access::admin_role( $row ) : 'client_guest' ) );
-
-    $standing    = Xophz_Compass_Xp_Sprints_Access::seat_standing( $row, $viewer_id );
-    $is_finished = Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row );
-
-    $quest_rows = $wpdb->get_results(
-      $wpdb->prepare( "SELECT * FROM {$t['quests']} WHERE sprint_id = %s ORDER BY sort_order ASC, created_at ASC", $sprint_id ),
-      ARRAY_A
-    );
+  /**
+   * A Sprint as the viewer sees it.
+   *
+   * @param array|null $loaded Its entry from Sprints_Batch, when it is one of a list.
+   */
+  public static function hydrate_sprint( array $row, int $viewer_id, ?array $loaded = null ): array {
+    $sprint_id     = (string) $row['id'];
+    $loaded        = $loaded ?? Xophz_Compass_Xp_Sprints_Batch::load( array( $row ), $viewer_id )[ $sprint_id ];
+    $realm         = $loaded['realm'];
+    $resolved_role = $loaded['role'];
+    $is_finished   = Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row );
+    $is_party      = Xophz_Compass_Xp_Pacts_Rules::is_party( $loaded['pact'] );
+    $standing      = $is_party ? 'party' : ( Xophz_Compass_Xp_Pacts_Rules::is_sealed( $loaded['pact'] ) ? 'outsider' : 'unsealed' );
+    $members       = array_map( function ( $member ) use ( $loaded ) {
+      return self::format_member( $member, $loaded['people'][ (int) $member['user_id'] ] );
+    }, $loaded['members'] );
 
     $quests      = array();
     $vault_items = array();
@@ -402,7 +393,7 @@ class Xophz_Compass_Xp_Sprints_Store {
     $verified    = 0;
     $counted     = 0;
 
-    foreach ( is_array( $quest_rows ) ? $quest_rows : array() as $q ) {
+    foreach ( $loaded['quests'] as $q ) {
       $formatted = self::format_quest( $q, $viewer_id, $resolved_role, $is_finished );
       $quests[]  = $formatted;
       if ( 'withdrawn' === $formatted['status'] ) {
@@ -425,21 +416,16 @@ class Xophz_Compass_Xp_Sprints_Store {
       }
     }
 
-    $can_view_ledger = $is_realm_owner
-      || $viewer_role === 'lead'
-      || $viewer_role === 'client_guest'
-      || 'party' === $standing
+    $can_view_ledger = $is_party
+      || in_array( $resolved_role, Xophz_Compass_Xp_Sprints_Access::LEDGER_ROLES, true )
+      || ( $realm && (int) $realm['owner_id'] === $viewer_id )
       || current_user_can( 'manage_options' );
 
     $ledger_entries = array();
     $ledger_summary = null;
 
     if ( $can_view_ledger ) {
-      $ledger_rows = $wpdb->get_results(
-        $wpdb->prepare( "SELECT * FROM {$t['sprint_ledger']} WHERE sprint_id = %s ORDER BY created_at DESC", $sprint_id ),
-        ARRAY_A
-      );
-      $ledger_rows = is_array( $ledger_rows ) ? $ledger_rows : array();
+      $ledger_rows = $loaded['ledger'];
       $keeps_it    = ! $is_finished && ( 'party' === $standing || in_array( $resolved_role, Xophz_Compass_Xp_Sprints_Access::LEDGER_ROLES, true ) );
       $reversed    = array_column( $ledger_rows, 'reverses_id' );
       foreach ( $ledger_rows as $le ) {
@@ -451,11 +437,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       $ledger_summary = self::compute_ledger_summary( $ledger_entries, (int) $row['budget_cents'] );
     }
 
-    $checkin_rows = $wpdb->get_results(
-      $wpdb->prepare( "SELECT * FROM {$t['sprint_checkins']} WHERE sprint_id = %s ORDER BY created_at DESC LIMIT 20", $sprint_id ),
-      ARRAY_A
-    );
-    $checkins = array_map( array( __CLASS__, 'format_checkin' ), is_array( $checkin_rows ) ? $checkin_rows : array() );
+    $checkins = array_map( array( __CLASS__, 'format_checkin' ), $loaded['checkins'] );
 
     $progress_percent = $counted > 0
       ? (int) round( ( $verified / $counted ) * 100 )
@@ -481,6 +463,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       'created_at'       => (string) $row['created_at'],
       'can_view_ledger'  => $can_view_ledger,
       'viewer_role'      => $resolved_role,
+      'pact'             => Xophz_Compass_Xp_Pacts_View::summary( $loaded['pact'] ),
       'xp_earned'        => $xp_earned,
       'xp_total'         => $xp_total,
       'quests_verified'  => $verified,
@@ -529,22 +512,17 @@ class Xophz_Compass_Xp_Sprints_Store {
     return $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Member #' . $user_id;
   }
 
-  private static function format_member( array $row ): array {
-    $uid      = (int) $row['user_id'];
-    $name     = self::public_name( $uid );
-    $initials = strtoupper( substr( preg_replace( '/[^A-Za-z0-9]/', '', $name ), 0, 2 ) ?: 'MG' );
-    $ap_used  = self::get_user_weekly_ap( $uid );
-
+  private static function format_member( array $row, array $person ): array {
     return array(
-      'user_id'              => $uid,
-      'name'                 => $name,
-      'initials'             => $initials,
-      'avatar_url'           => function_exists( 'get_avatar_url' ) ? (string) get_avatar_url( $uid, array( 'size' => 64 ) ) : '',
+      'user_id'              => (int) $row['user_id'],
+      'name'                 => $person['name'],
+      'initials'             => strtoupper( substr( preg_replace( '/[^A-Za-z0-9]/', '', $person['name'] ), 0, 2 ) ?: 'MG' ),
+      'avatar_url'           => $person['avatar_url'],
       'role'                 => (string) $row['role'],
       'payout_split_percent' => (int) $row['payout_split_percent'],
-      'ap_used'              => $ap_used,
+      'ap_used'              => $person['ap_used'],
       'ap_cap'               => self::WEEKLY_AP_CAP,
-      'is_overloaded'        => $ap_used > self::WEEKLY_AP_CAP,
+      'is_overloaded'        => $person['ap_used'] > self::WEEKLY_AP_CAP,
       'joined_at'            => (string) $row['joined_at'],
     );
   }

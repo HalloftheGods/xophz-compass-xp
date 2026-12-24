@@ -97,6 +97,7 @@ class Xophz_Compass_Xp_Key_Scopes {
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/ledger/(?P<eid>[a-zA-Z0-9_-]+)/confirm' => array( 'POST' => self::BANK ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/ledger/(?P<eid>[a-zA-Z0-9_-]+)/reverse' => array( 'POST' => self::BANK ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/checkin' => array( 'POST' => self::WRITE ),
+    '/xp/v1/pacts/needs-me'                       => array( 'GET' => self::READ ),
     '/xp/v1/pact-kits'                            => array( 'GET' => self::READ ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/terms' => array( 'GET' => self::READ, 'POST' => self::WRITE ),
     '/xp/v1/sprints/(?P<id>[a-zA-Z0-9_-]+)/terms/(?P<version>[0-9]+)' => array( 'GET' => self::READ ),

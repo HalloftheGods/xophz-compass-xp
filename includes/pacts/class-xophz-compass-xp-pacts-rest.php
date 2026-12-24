@@ -36,6 +36,14 @@ class Xophz_Compass_Xp_Pacts_Rest {
     $this->route( 'POST', self::SPRINT . '/seal', 'rest_seal' );
     $this->route( 'POST', self::SPRINT . '/decline', 'rest_decline' );
     $this->route( 'POST', self::SPRINT . '/write-up', 'rest_write_up' );
+    $this->route( 'GET', self::SPRINT . '/record', 'rest_record' );
+    $this->route( 'POST', self::SPRINT . '/disputes', 'rest_open_dispute' );
+    foreach ( array( 'propose', 'accept', 'withdraw' ) as $action ) {
+      $this->route( 'POST', self::SPRINT . '/disputes/(?P<did>[a-zA-Z0-9_-]+)/' . $action, "rest_{$action}_dispute" );
+    }
+    $this->route( 'POST', self::SPRINT . '/outcome', 'rest_confirm_outcome' );
+    $this->route( 'POST', self::SPRINT . '/close', 'rest_close' );
+    $this->route( 'POST', self::SPRINT . '/end', 'rest_end' );
     $this->route( 'POST', self::SPRINT . '/seats/(?P<seat>[a-z0-9_-]+)/clear', 'rest_clear_seat' );
     $this->route( 'GET', self::SPRINT . '/chronicle', 'rest_chronicle' );
     $this->route( 'GET', self::SPRINT . '/chronicle/verify', 'rest_verify_chronicle' );
@@ -228,6 +236,79 @@ class Xophz_Compass_Xp_Pacts_Rest {
       return Xophz_Compass_Xp_Pacts_Seats::clear( $row, (string) $request->get_param( 'seat' ), get_current_user_id() );
     } );
     return is_wp_error( $done ) ? $done : self::terms_response( $sprint_id );
+  }
+
+  // ------------------------------------------------------ record and endings
+
+  /** Every hand-in and every dispute. */
+  public function rest_record( WP_REST_Request $request ) {
+    $access = Xophz_Compass_Xp_Sprints_Access::require_role( (string) $request->get_param( 'id' ) );
+    return is_wp_error( $access ) ? $access : self::record_response( $access['row'] );
+  }
+
+  private static function record_response( array $row ): WP_REST_Response {
+    $user_id  = get_current_user_id();
+    $can_act  = Xophz_Compass_Xp_Sprints_Access::is_party( $row, $user_id ) && ! Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row );
+    return rest_ensure_response( array(
+      'proofs'   => Xophz_Compass_Xp_Pacts_Proofs::list( (string) $row['id'] ),
+      'disputes' => Xophz_Compass_Xp_Pacts_Disputes::list( (string) $row['id'], $user_id, $can_act ),
+    ) );
+  }
+
+  public function rest_open_dispute( WP_REST_Request $request ) {
+    return self::dispute( $request, function ( array $row ) use ( $request ) {
+      return Xophz_Compass_Xp_Pacts_Disputes::open( (string) $row['id'], get_current_user_id(), self::params( $request ) );
+    } );
+  }
+
+  public function rest_propose_dispute( WP_REST_Request $request ) {
+    return self::act_on_dispute( $request, 'propose' );
+  }
+
+  public function rest_accept_dispute( WP_REST_Request $request ) {
+    return self::act_on_dispute( $request, 'accept' );
+  }
+
+  public function rest_withdraw_dispute( WP_REST_Request $request ) {
+    return self::act_on_dispute( $request, 'withdraw' );
+  }
+
+  private static function act_on_dispute( WP_REST_Request $request, string $action ) {
+    return self::dispute( $request, function ( array $row ) use ( $request, $action ) {
+      return Xophz_Compass_Xp_Pacts_Disputes::act( (string) $row['id'], (string) $request->get_param( 'did' ), get_current_user_id(), $action, self::params( $request ) );
+    } );
+  }
+
+  private static function dispute( WP_REST_Request $request, callable $work ) {
+    $done = self::change_in_person( $request, 'dispute', $work );
+    return is_wp_error( $done ) ? $done : self::record_response( Xophz_Compass_Xp_Sprints_Store::get_sprint_row( (string) $request->get_param( 'id' ) ) );
+  }
+
+  public function rest_confirm_outcome( WP_REST_Request $request ) {
+    return self::finish( $request, 'confirm_outcome', function ( array $row, array $state ) {
+      return Xophz_Compass_Xp_Pacts_Lifecycle::confirm_outcome( $row, $state );
+    } );
+  }
+
+  public function rest_close( WP_REST_Request $request ) {
+    return self::finish( $request, 'close', function ( array $row ) {
+      return Xophz_Compass_Xp_Pacts_Lifecycle::close( $row );
+    } );
+  }
+
+  /** Leaving needs nobody's approval. People bound by the Pact are owed a reason; a draft is not. */
+  public function rest_end( WP_REST_Request $request ) {
+    $reason = self::reason( $request );
+    return self::finish( $request, 'end', function ( array $row, array $state ) use ( $reason ) {
+      return '' === $reason && Xophz_Compass_Xp_Pacts_Rules::is_sealed( $state )
+        ? new WP_Error( 'missing_reason', 'Say why you are ending this Pact.', array( 'status' => 400 ) )
+        : Xophz_Compass_Xp_Pacts_Lifecycle::end( $row, $reason );
+    } );
+  }
+
+  private static function finish( WP_REST_Request $request, string $action, callable $work ) {
+    $done = self::change_in_person( $request, $action, $work );
+    return is_wp_error( $done ) ? $done : self::terms_response( (string) $request->get_param( 'id' ) );
   }
 
   // --------------------------------------------------------------- chronicle

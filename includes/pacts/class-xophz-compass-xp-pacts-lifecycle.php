@@ -112,4 +112,37 @@ class Xophz_Compass_Xp_Pacts_Lifecycle {
     }
     return $changed > 0;
   }
+
+  /** Without promises, a Pact is proven when everyone bound by it says how it turned out was right. */
+  public static function confirm_outcome( array $row, array $state ): bool {
+    $id = (string) $row['id'];
+    Xophz_Compass_Xp_Pacts_Chronicle::append( $id, $state['user_id'], 'outcome_confirmed', array( 'seat' => $state['seat']['seat_id'], 'version' => (int) $row['sealed_version'] ) );
+    $bound     = array_column( array_filter( $state['seats'], function ( $seat ) { return ! (int) $seat['is_pending']; } ), 'seat_id' );
+    $confirmed = array_merge( $state['outcomes'], array( $state['seat']['seat_id'] ) );
+    if ( ! array_diff( $bound, $confirmed ) ) {
+      self::prove( $id );
+    }
+    return true;
+  }
+
+  public static function close( array $row ): bool {
+    $id = (string) $row['id'];
+    Xophz_Compass_Xp_Pacts_Terms::retire_open( $row, get_current_user_id() );
+    Xophz_Compass_Xp_Pacts_Terms::update_sprint( $id, array( 'status' => 'closed' ) );
+    Xophz_Compass_Xp_Pacts_Chronicle::append( $id, get_current_user_id(), 'closed', array( 'version' => (int) $row['sealed_version'] ) );
+    return true;
+  }
+
+  /** Stop before it is done. The Chronicle keeps who ended it and which promises were unfinished. */
+  public static function end( array $row, string $reason ): bool {
+    global $wpdb;
+    $t          = Xophz_Compass_Xp_Sprints_Schema::table_names();
+    $id         = (string) $row['id'];
+    $user_id    = get_current_user_id();
+    $unfinished = $wpdb->get_col( $wpdb->prepare( "SELECT promise_id FROM {$t['quests']} WHERE sprint_id = %s AND promise_id <> '' AND status NOT IN ('verified', 'withdrawn') ORDER BY sort_order ASC", $id ) );
+    Xophz_Compass_Xp_Pacts_Terms::retire_open( $row, $user_id );
+    Xophz_Compass_Xp_Pacts_Terms::update_sprint( $id, array( 'status' => 'ended', 'ended_by' => $user_id, 'ended_reason' => $reason ) );
+    Xophz_Compass_Xp_Pacts_Chronicle::append( $id, $user_id, 'ended', array( 'unfinished' => $unfinished, 'version' => (int) $row['sealed_version'] ) );
+    return true;
+  }
 }

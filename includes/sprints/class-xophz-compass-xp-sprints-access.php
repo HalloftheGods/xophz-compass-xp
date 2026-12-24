@@ -72,10 +72,36 @@ class Xophz_Compass_Xp_Sprints_Access {
     return in_array( $user_id, array( (int) $quest['assignee_id'], (int) $quest['submitted_by'] ), true );
   }
 
-  /** Whether the user does the work on a Quest: a lead or member who has it, or could take it. */
+  /**
+   * Whether the user does the work on a Quest: a lead or member who has it, or could take it. A
+   * promise is only ever kept by the person who made it, whatever their role.
+   */
   public static function works_on_quest( array $quest, int $user_id, string $role ): bool {
+    if ( '' !== $quest['promise_id'] ) {
+      return $user_id > 0 && (int) $quest['assignee_id'] === $user_id;
+    }
     return in_array( $role, array( 'lead', 'member' ), true )
       && in_array( (int) $quest['assignee_id'], array( 0, $user_id ), true );
+  }
+
+  /** Whether the user can say the work is right: whoever a promise was made to, or anyone on the roster. */
+  public static function reviews_quest( array $quest, int $user_id, string $role ): bool {
+    return '' !== $quest['promise_id'] ? (int) $quest['accepter_id'] === $user_id : in_array( $role, self::ROLES, true );
+  }
+
+  /** Bound by the terms in force: seated in them, not only in a change still being agreed. */
+  public static function is_party( array $sprint_row, int $user_id ): bool {
+    return 'party' === self::seat_standing( $sprint_row, $user_id );
+  }
+
+  /** 'unsealed' when no terms are in force; otherwise 'party' or 'outsider'. */
+  public static function seat_standing( array $sprint_row, int $user_id ): string {
+    if ( (int) $sprint_row['sealed_version'] <= 0 ) {
+      return 'unsealed';
+    }
+    global $wpdb;
+    $p = Xophz_Compass_Xp_Pacts_Schema::table_names();
+    return $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$p['seats']} WHERE sprint_id = %s AND user_id = %d AND is_pending = 0", $sprint_row['id'], $user_id ) ) ? 'party' : 'outsider';
   }
 
   /** Finished by the only person on the roster. False for Quests verified before this was recorded. */
@@ -90,7 +116,7 @@ class Xophz_Compass_Xp_Sprints_Access {
    * @return array{submit:bool, accept:bool, send_back:bool}
    */
   public static function quest_actions( array $quest, int $user_id, string $role ): array {
-    $can_review = 'submitted' === $quest['status'] && ! self::is_own_quest( $quest, $user_id );
+    $can_review = 'submitted' === $quest['status'] && ! self::is_own_quest( $quest, $user_id ) && self::reviews_quest( $quest, $user_id, $role );
     return array(
       'submit'    => in_array( $quest['status'], self::SUBMITTABLE, true ) && self::works_on_quest( $quest, $user_id, $role ),
       'accept'    => $can_review,
@@ -100,9 +126,13 @@ class Xophz_Compass_Xp_Sprints_Access {
 
   /**
    * Whether someone besides the user can see the Sprint's money, so could confirm an entry: a lead
-   * or client on the roster, or the Realm owner. Site admins do not count.
+   * or client on the roster, or the Realm owner. Site admins do not count. Sealed terms always have a
+   * second seat.
    */
   public static function other_ledger_viewer_exists( array $sprint_row, int $user_id ): bool {
+    if ( (int) $sprint_row['sealed_version'] > 0 ) {
+      return true;
+    }
     $realm    = Xophz_Compass_Xp_Sprints_Store::get_realm( (string) $sprint_row['realm_id'] );
     $owner_id = $realm ? (int) $realm['owner_id'] : 0;
     if ( $owner_id > 0 && $owner_id !== $user_id ) {
@@ -120,11 +150,14 @@ class Xophz_Compass_Xp_Sprints_Access {
     );
   }
 
-  /** Whether the viewer can confirm this money entry right now: it waits, and someone else made it. */
-  public static function can_confirm_entry( array $entry, int $user_id, string $role ): bool {
+  /**
+   * Whether the viewer can confirm this money entry right now: it waits, and someone else made it.
+   * Once terms are sealed, only the people bound by them can.
+   */
+  public static function can_confirm_entry( array $entry, int $user_id, string $role, string $standing ): bool {
     return 'awaiting' === $entry['confirmation']
       && (int) $entry['created_by'] !== $user_id
-      && in_array( $role, self::LEDGER_ROLES, true );
+      && ( 'unsealed' === $standing ? in_array( $role, self::LEDGER_ROLES, true ) : 'party' === $standing );
   }
 
   /**

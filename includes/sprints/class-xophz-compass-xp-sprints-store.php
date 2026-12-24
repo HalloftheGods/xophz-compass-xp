@@ -91,7 +91,7 @@ class Xophz_Compass_Xp_Sprints_Store {
 
     $net_profit     = $gross_revenue - $total_expenses - $party_payouts;
     $funded_percent = $budget_cents > 0
-      ? min( 100, (int) round( ( $gross_revenue / $budget_cents ) * 100 ) )
+      ? max( 0, min( 100, (int) round( ( $gross_revenue / $budget_cents ) * 100 ) ) )
       : 0;
 
     return array(
@@ -387,6 +387,9 @@ class Xophz_Compass_Xp_Sprints_Store {
     $resolved_role = $viewer_role
       ?? ( $is_realm_owner ? 'lead' : ( current_user_can( 'manage_options' ) ? Xophz_Compass_Xp_Sprints_Access::admin_role( $row ) : 'client_guest' ) );
 
+    $standing    = Xophz_Compass_Xp_Sprints_Access::seat_standing( $row, $viewer_id );
+    $is_finished = Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row );
+
     $quest_rows = $wpdb->get_results(
       $wpdb->prepare( "SELECT * FROM {$t['quests']} WHERE sprint_id = %s ORDER BY sort_order ASC, created_at ASC", $sprint_id ),
       ARRAY_A
@@ -400,7 +403,7 @@ class Xophz_Compass_Xp_Sprints_Store {
     $counted     = 0;
 
     foreach ( is_array( $quest_rows ) ? $quest_rows : array() as $q ) {
-      $formatted = self::format_quest( $q, $viewer_id, $resolved_role );
+      $formatted = self::format_quest( $q, $viewer_id, $resolved_role, $is_finished );
       $quests[]  = $formatted;
       if ( 'withdrawn' === $formatted['status'] ) {
         continue;
@@ -425,6 +428,7 @@ class Xophz_Compass_Xp_Sprints_Store {
     $can_view_ledger = $is_realm_owner
       || $viewer_role === 'lead'
       || $viewer_role === 'client_guest'
+      || 'party' === $standing
       || current_user_can( 'manage_options' );
 
     $ledger_entries = array();
@@ -435,8 +439,14 @@ class Xophz_Compass_Xp_Sprints_Store {
         $wpdb->prepare( "SELECT * FROM {$t['sprint_ledger']} WHERE sprint_id = %s ORDER BY created_at DESC", $sprint_id ),
         ARRAY_A
       );
-      foreach ( is_array( $ledger_rows ) ? $ledger_rows : array() as $le ) {
-        $ledger_entries[] = self::format_ledger_entry( $le, $viewer_id, $resolved_role );
+      $ledger_rows = is_array( $ledger_rows ) ? $ledger_rows : array();
+      $keeps_it    = ! $is_finished && ( 'party' === $standing || in_array( $resolved_role, Xophz_Compass_Xp_Sprints_Access::LEDGER_ROLES, true ) );
+      $reversed    = array_column( $ledger_rows, 'reverses_id' );
+      foreach ( $ledger_rows as $le ) {
+        $ledger_entries[] = array(
+          'can_confirm' => $keeps_it && Xophz_Compass_Xp_Sprints_Access::can_confirm_entry( $le, $viewer_id, $resolved_role, $standing ),
+          'can_reverse' => $keeps_it && '' === $le['reverses_id'] && ! in_array( $le['id'], $reversed, true ),
+        ) + self::format_ledger_entry( $le );
       }
       $ledger_summary = self::compute_ledger_summary( $ledger_entries, (int) $row['budget_cents'] );
     }
@@ -539,7 +549,7 @@ class Xophz_Compass_Xp_Sprints_Store {
     );
   }
 
-  private static function format_quest( array $row, int $viewer_id, string $viewer_role ): array {
+  private static function format_quest( array $row, int $viewer_id, string $viewer_role, bool $is_finished ): array {
     return array(
       'id'                      => (string) $row['id'],
       'sprint_id'               => (string) $row['sprint_id'],
@@ -557,13 +567,13 @@ class Xophz_Compass_Xp_Sprints_Store {
       'accepted_by'             => (int) $row['accepted_by'],
       'sent_back_reason'        => (string) $row['sent_back_reason'],
       'self_accepted'           => Xophz_Compass_Xp_Sprints_Access::is_self_accepted( $row ),
-      'can'                     => Xophz_Compass_Xp_Sprints_Access::quest_actions( $row, $viewer_id, $viewer_role ),
+      'can'                     => $is_finished ? array_fill_keys( array( 'submit', 'accept', 'send_back' ), false ) : Xophz_Compass_Xp_Sprints_Access::quest_actions( $row, $viewer_id, $viewer_role ),
       'due_date'                => $row['due_date'] ?: null,
       'sort_order'              => (int) ( $row['sort_order'] ?? 0 ),
     );
   }
 
-  private static function format_ledger_entry( array $row, int $viewer_id, string $viewer_role ): array {
+  private static function format_ledger_entry( array $row ): array {
     $created_by = (int) $row['created_by'];
     return array(
       'id'                 => (string) $row['id'],
@@ -578,7 +588,7 @@ class Xophz_Compass_Xp_Sprints_Store {
       'author'             => $created_by > 0 ? self::public_name( $created_by ) : '',
       'confirmation'       => (string) $row['confirmation'],
       'confirmed_by'       => (int) $row['confirmed_by'],
-      'can_confirm'        => Xophz_Compass_Xp_Sprints_Access::can_confirm_entry( $row, $viewer_id, $viewer_role ),
+      'reverses_id'        => (string) $row['reverses_id'],
       'created_at'         => (string) $row['created_at'],
     );
   }

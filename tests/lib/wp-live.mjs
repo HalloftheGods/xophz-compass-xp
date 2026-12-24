@@ -77,3 +77,33 @@ export const PACT_HELPERS = `
     ), $over );
   };
 `;
+
+/**
+ * PHP for tests of a sealed Pact, after PACT_HELPERS and with $as_lead set. $table( $lead, $client )
+ * makes a Pact with the lead as Maker (s1) and the client in s2, offered; $agree also seals it.
+ */
+export const PACT_TABLE = `
+  $err  = function ( $r ) { return array( $r['status'], $r['data']['code'] ?? '' ); };
+  $post = function ( $as, $sid, $path, $body = array() ) use ( $call ) { return $call( $as, 'POST', "/xp/v1/sprints/{$sid}{$path}", $body ); };
+  $get  = function ( $as, $sid, $path = '' ) use ( $call ) { return $call( $as, 'GET', "/xp/v1/sprints/{$sid}{$path}" ); };
+  $sit  = function ( $sid, $lead, $user, $seat, $role = 'client_guest' ) use ( $call, $post ) {
+    $token = $post( $lead, $sid, '/invites', array( 'role' => $role, 'seat_id' => $seat ) )['data']['token'];
+    return $call( $user, 'POST', "/xp/v1/invites/{$token}/redeem" )['status'];
+  };
+  $table = function ( $lead, $client, $over = array() ) use ( $call, $post, $sit, $terms ) {
+    $sid = $call( $lead, 'POST', '/xp/v1/sprints', array( 'kit' => 'handshake', 'terms' => $terms( $over ) ) )['data']['id'];
+    $sit( $sid, $lead, $client, 's2' );
+    $post( $lead, $sid, '/terms/offer' );
+    return $sid;
+  };
+  $seal = function ( $as, $sid, $over = array() ) use ( $get, $post, $as_lead ) {
+    $open = $get( $as_lead ?: $as, $sid, '/terms' )['data']['open'] ?? array( 'version' => 1, 'fingerprint' => '' );
+    return $post( $as, $sid, '/seal', $over + array( 'version' => $open['version'], 'fingerprint' => $open['fingerprint'], 'typed_name' => 'Name Typed' ) );
+  };
+  $types = function ( $as, $sid ) use ( $get ) { return array_reverse( wp_list_pluck( $get( $as, $sid, '/chronicle' )['data']['events'], 'type' ) ); };
+  $agree = function ( $lead, $client, $over = array() ) use ( $table, $seal ) {
+    $sid = $table( $lead, $client, $over );
+    foreach ( array( $lead, $client ) as $who ) { $seal( $who, $sid ); }
+    return $sid;
+  };
+`;

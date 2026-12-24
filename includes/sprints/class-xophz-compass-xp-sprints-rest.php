@@ -485,19 +485,16 @@ class Xophz_Compass_Xp_Sprints_Rest {
     // Every note is kept; only the first in this Sprint each site day pays.
     $checkin_id = Xophz_Compass_Xp_Sprints_Store::uuid();
     $daily_key  = 'hog_checkin_' . $sprint_id . '_' . $user_id . '_' . current_time( 'Y-m-d' );
-    $paid       = Xophz_Compass_Xp_Hog_Rewards::pay( $user_id, 10, 0, 0, 'hog_sprint_checkin', $checkin_id, $daily_key, 'Fireside Check-in: ' . $row['title'] );
-    $wpdb->insert(
-      $t['sprint_checkins'],
-      array(
-        'id'         => $checkin_id,
-        'sprint_id'  => $sprint_id,
-        'user_id'    => $user_id,
-        'note'       => $note,
-        'xp_awarded' => $paid['paid_xp'],
-        'created_at' => current_time( 'mysql' ),
-      ),
-      array( '%s', '%s', '%d', '%s', '%d', '%s' )
-    );
+    $checkin    = array( 'id' => $checkin_id, 'sprint_id' => $sprint_id, 'user_id' => $user_id, 'note' => $note, 'xp_awarded' => 0, 'created_at' => current_time( 'mysql' ) );
+    $saved      = Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function () use ( $wpdb, $t, $checkin ) {
+      Xophz_Compass_Xp_Pacts_Chronicle::must( $wpdb->insert( $t['sprint_checkins'], $checkin ) );
+      return Xophz_Compass_Xp_Pacts_Chronicle::append( $checkin['sprint_id'], $checkin['user_id'], 'checkin', array( 'checkin_id' => $checkin['id'] ) );
+    } );
+    if ( is_wp_error( $saved ) ) {
+      return $saved;
+    }
+    $paid = Xophz_Compass_Xp_Hog_Rewards::pay( $user_id, 10, 0, 0, 'hog_sprint_checkin', $checkin_id, $daily_key, 'Fireside Check-in: ' . $row['title'] );
+    $wpdb->update( $t['sprint_checkins'], array( 'xp_awarded' => $paid['paid_xp'] ), array( 'id' => $checkin_id ) );
 
     return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id ) );
   }

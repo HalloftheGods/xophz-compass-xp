@@ -89,6 +89,7 @@ class Xophz_Compass_Xp_Pacts_Schema {
 ) ENGINE=InnoDB {$charset};",
 
       $t['proofs'] => "CREATE TABLE {$t['proofs']} (
+  n bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   id char(36) NOT NULL,
   sprint_id char(36) NOT NULL,
   quest_id char(36) NOT NULL,
@@ -100,13 +101,15 @@ class Xophz_Compass_Xp_Pacts_Schema {
   decided_at datetime DEFAULT NULL,
   reason varchar(500) NOT NULL DEFAULT '',
   created_at datetime NOT NULL,
-  PRIMARY KEY  (id),
+  PRIMARY KEY  (n),
+  UNIQUE KEY id (id),
   KEY sprint_id (sprint_id),
   KEY quest_id (quest_id),
   KEY user_id (user_id)
 ) ENGINE=InnoDB {$charset};",
 
       $t['disputes'] => "CREATE TABLE {$t['disputes']} (
+  n bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   id char(36) NOT NULL,
   sprint_id char(36) NOT NULL,
   subject_type varchar(12) NOT NULL,
@@ -119,7 +122,8 @@ class Xophz_Compass_Xp_Pacts_Schema {
   state varchar(12) NOT NULL DEFAULT 'open',
   created_at datetime NOT NULL,
   settled_at datetime DEFAULT NULL,
-  PRIMARY KEY  (id),
+  PRIMARY KEY  (n),
+  UNIQUE KEY id (id),
   KEY sprint_state (sprint_id, state)
 ) ENGINE=InnoDB {$charset};",
 

@@ -332,6 +332,18 @@ class Xophz_Compass_Xp_Pacts_Terms {
     Xophz_Compass_Xp_Pacts_Chronicle::append( (string) $row['id'], $user_id, 'withdrawn', array( 'version' => $open['version'] ) );
   }
 
+  /** The Pact is finishing: an open change no longer waits for anyone. */
+  public static function retire_open( array $row, int $user_id ): void {
+    $current = self::current( (string) $row['id'] );
+    if ( ! $current['open'] ) {
+      return;
+    }
+    self::retire_offer( $row, $current['open'], $user_id );
+    if ( $current['sealed'] ) {
+      Xophz_Compass_Xp_Pacts_Seats::sync( (string) $row['id'], $current['sealed']['terms'], null );
+    }
+  }
+
   private static function continue_or_drop( array $row, array $current ): void {
     $id = (string) $row['id'];
     self::update_sprint( $id, array( 'offered_version' => 0 ) );

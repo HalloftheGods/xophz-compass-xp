@@ -80,10 +80,10 @@ const out = runWp(`${PHP_HELPERS}
     $q = $find( $do( $mate, $anyone, 'submit' )['data'], $anyone );
     $res['taken'] = array( $q['status'] ?? null, ( $q['assignee_id'] ?? 0 ) === $mate );
 
-    // Two people accepting at once: the second answer arrives just before the first one's update.
+    // Two people accepting at once: the second answer arrives after the first has read the Quest, just before it locks the Sprint.
     $race = $anyone; $second = null; $before = $xp( $mate );
     $slip = function ( $sql ) use ( &$second, &$slip, $do, $client, $lead, $race, $t ) {
-      if ( null === $second && 0 === strpos( ltrim( $sql ), 'UPDATE' ) && false !== strpos( $sql, $t['quests'] ) ) {
+      if ( null === $second && 'START TRANSACTION' === $sql ) {
         $second = false;
         $second = $do( $client, $race, 'accept' )['status'];
         wp_set_current_user( $lead );

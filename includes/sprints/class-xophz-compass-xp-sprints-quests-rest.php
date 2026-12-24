@@ -72,6 +72,9 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
       return new WP_Error( 'invalid_assignee', 'A Quest can only be assigned to someone in this Sprint.', array( 'status' => 400 ) );
     }
     $reward      = Xophz_Compass_Xp_Hog_Rewards::quest_columns( (string) ( $params['size'] ?? '' ) );
+    if ( Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row ) ) {
+      return Xophz_Compass_Xp_Pacts_Chronicle::finished_error();
+    }
     $sort_order  = (int) $wpdb->get_var(
       $wpdb->prepare( "SELECT COUNT(*) FROM {$t['quests']} WHERE sprint_id = %s", $sprint_id )
     );
@@ -135,8 +138,9 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
       return $found;
     }
     $quest = $found['quest'];
-    if ( Xophz_Compass_Xp_Sprints_Access::is_own_quest( $quest, get_current_user_id() ) ) {
-      return self::own_quest_error();
+    $refusal = self::review_error( $found );
+    if ( $refusal ) {
+      return $refusal;
     }
 
     $params = $request->get_json_params() ?: $request->get_params();
@@ -146,10 +150,13 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
     }
 
     $changes = array( 'status' => 'in_progress', 'sent_back_reason' => $reason, 'submitted_by' => 0, 'submitted_at' => null );
-    if ( 'submitted' !== $quest['status'] || ! self::change_quest( $quest, $changes ) ) {
+    if ( 'submitted' !== $quest['status'] ) {
       return self::not_submitted_error();
     }
-    return self::sprint_response( $found['row'] );
+    $saved = self::save( $quest, $changes, 'sent_back', self::not_submitted_error(), function () use ( $quest, $reason ) {
+      Xophz_Compass_Xp_Pacts_Proofs::decide( $quest, get_current_user_id(), 'sent_back', $reason );
+    } );
+    return is_wp_error( $saved ) ? $saved : self::sprint_response( $found['row'] );
   }
 
   /**
@@ -164,6 +171,9 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
     $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, Xophz_Compass_Xp_Sprints_Access::ROLES );
     if ( is_wp_error( $access ) ) {
       return $access;
+    }
+    if ( Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $access['row'] ) ) {
+      return Xophz_Compass_Xp_Pacts_Chronicle::finished_error();
     }
 
     $quest = $wpdb->get_row(
@@ -185,7 +195,8 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
 
     $params   = $request->get_json_params() ?: $request->get_params();
     $url      = esc_url_raw( (string) ( $params['vault_asset_url'] ?? '' ) );
-    $is_alone = ! self::has_others( (string) $quest['sprint_id'], $user_id );
+    $note     = sanitize_textarea_field( is_scalar( $params['note'] ?? '' ) ? (string) ( $params['note'] ?? '' ) : '' );
+    $is_alone = '' === $quest['promise_id'] && ! self::has_others( (string) $quest['sprint_id'], $user_id );
     $now      = current_time( 'mysql' );
     $changes  = array(
       'status'           => $is_alone ? 'verified' : 'submitted',
@@ -198,9 +209,18 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
       'vault_asset_url'  => $url ?: $quest['vault_asset_url'],
     );
 
-    $can_submit = in_array( $quest['status'], Xophz_Compass_Xp_Sprints_Access::SUBMITTABLE, true );
-    if ( ! $can_submit || ! self::change_quest( $quest, $changes ) ) {
-      return new WP_Error( 'already_submitted', 'This Quest has already been submitted.', array( 'status' => 409 ) );
+    $already = new WP_Error( 'already_submitted', 'This Quest has already been submitted.', array( 'status' => 409 ) );
+    if ( ! in_array( $quest['status'], Xophz_Compass_Xp_Sprints_Access::SUBMITTABLE, true ) ) {
+      return $already;
+    }
+    $saved = self::save( $quest, $changes, $is_alone ? 'marked_done' : 'submitted', $already, function () use ( $quest, $user_id, $note, $url, $is_alone ) {
+      Xophz_Compass_Xp_Pacts_Proofs::add( $quest, $user_id, $note, $url );
+      if ( $is_alone ) {
+        Xophz_Compass_Xp_Pacts_Proofs::decide( $quest, $user_id, 'marked_done' );
+      }
+    } );
+    if ( is_wp_error( $saved ) ) {
+      return $saved;
     }
 
     if ( $is_alone ) {
@@ -212,18 +232,65 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
   private static function accept( array $found ) {
     $quest   = $found['quest'];
     $user_id = get_current_user_id();
-    if ( Xophz_Compass_Xp_Sprints_Access::is_own_quest( $quest, $user_id ) ) {
-      return self::own_quest_error();
+    $refusal = self::review_error( $found );
+    if ( $refusal ) {
+      return $refusal;
     }
 
     $changes = array( 'status' => 'verified', 'accepted_by' => $user_id, 'accepted_at' => current_time( 'mysql' ) );
-    if ( 'submitted' !== $quest['status'] || ! self::change_quest( $quest, $changes ) ) {
+    if ( 'verified' === $quest['status'] && (int) $quest['accepted_by'] === $user_id ) {
+      return self::pay_again( $found );
+    }
+    if ( 'submitted' !== $quest['status'] ) {
       return self::not_submitted_error();
     }
+    $saved = self::save( $quest, $changes, 'accepted', self::not_submitted_error(), function () use ( $quest, $user_id ) {
+      Xophz_Compass_Xp_Pacts_Proofs::decide( $quest, $user_id, 'accepted' );
+      if ( '' !== $quest['promise_id'] ) {
+        Xophz_Compass_Xp_Pacts_Lifecycle::prove_if_done( (string) $quest['sprint_id'] );
+      }
+    } );
+    if ( is_wp_error( $saved ) ) {
+      return $saved;
+    }
 
-    $reward = Xophz_Compass_Xp_Hog_Rewards::pay_quest( (int) $quest['assignee_id'], (string) $quest['id'], (string) $quest['size'], (string) $quest['title'], $quest );
+    // Paid once the acceptance is safely saved, so a failed payment never undoes it.
+    $reward = self::pay( $quest );
     self::announce_verified( array_merge( $quest, $changes, array( 'xp_paid' => $reward['paid_xp'] ) ), $found['row'] );
     return self::sprint_response( $found['row'], array( 'reward' => $reward ) );
+  }
+
+  private static function pay( array $quest ): array {
+    return Xophz_Compass_Xp_Hog_Rewards::pay_quest( (int) $quest['assignee_id'], (string) $quest['id'], (string) $quest['size'], (string) $quest['title'], $quest );
+  }
+
+  /** Accepting twice changes nothing, but pays a reward that did not go through the first time. */
+  private static function pay_again( array $found ) {
+    $reward = self::pay( $found['quest'] );
+    return $reward['paid_xp'] > 0 ? self::sprint_response( $found['row'], array( 'reward' => $reward ) ) : self::not_submitted_error();
+  }
+
+  private static function review_error( array $found ): ?WP_Error {
+    $user_id = get_current_user_id();
+    if ( Xophz_Compass_Xp_Sprints_Access::is_own_quest( $found['quest'], $user_id ) ) {
+      return self::own_quest_error();
+    }
+    return Xophz_Compass_Xp_Sprints_Access::reviews_quest( $found['quest'], $user_id, $found['role'] )
+      ? null
+      : new WP_Error( 'forbidden', 'Only the person this was promised to can decide.', array( 'status' => 403 ) );
+  }
+
+  /** Change a Quest and record it, together or not at all. $and_then runs in the same transaction. */
+  private static function save( array $quest, array $changes, string $event, WP_Error $lost_race, callable $and_then ) {
+    $sprint_id = (string) $quest['sprint_id'];
+    return Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function () use ( $sprint_id, $quest, $changes, $event, $lost_race, $and_then ) {
+      if ( ! self::change_quest( $quest, $changes ) ) {
+        return $lost_race;
+      }
+      Xophz_Compass_Xp_Pacts_Chronicle::append( $sprint_id, get_current_user_id(), $event, array( 'quest' => (string) $quest['id'], 'promise' => (string) $quest['promise_id'] ) );
+      $and_then();
+      return true;
+    } );
   }
 
   /**
@@ -233,8 +300,8 @@ class Xophz_Compass_Xp_Sprints_Quests_Rest {
   private static function change_quest( array $quest, array $changes ): bool {
     global $wpdb;
     $t       = Xophz_Compass_Xp_Sprints_Schema::table_names();
-    $as_read = array( 'id' => $quest['id'], 'status' => $quest['status'], 'assignee_id' => $quest['assignee_id'] );
-    return 1 === $wpdb->update( $t['quests'], $changes, $as_read );
+    $as_read = array( 'id' => $quest['id'], 'status' => $quest['status'], 'assignee_id' => $quest['assignee_id'], 'title' => $quest['title'] );
+    return 1 === Xophz_Compass_Xp_Pacts_Chronicle::must( $wpdb->update( $t['quests'], $changes, $as_read ) );
   }
 
   /** Whether anyone besides the user is on the Sprint's roster. */

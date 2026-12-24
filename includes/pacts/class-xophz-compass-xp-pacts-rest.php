@@ -3,6 +3,8 @@
 /**
  * REST API endpoints for Pacts under /xp/v1/sprints/{id}.
  *
+ * Every change runs in one Chronicle transaction: lock the Pact, ask Rules, act, record.
+ *
  * @package    Xophz_Compass_Xp
  * @subpackage Xophz_Compass_Xp/includes/pacts
  */
@@ -25,6 +27,14 @@ class Xophz_Compass_Xp_Pacts_Rest {
   }
 
   public function register_routes(): void {
+    $this->route( 'GET', '/pact-kits', 'rest_kits' );
+    $this->route( 'GET', self::SPRINT . '/terms', 'rest_terms' );
+    $this->route( 'POST', self::SPRINT . '/terms', 'rest_save_terms' );
+    $this->route( 'GET', self::SPRINT . '/terms/(?P<version>[0-9]+)', 'rest_terms_version' );
+    $this->route( 'POST', self::SPRINT . '/terms/offer', 'rest_offer' );
+    $this->route( 'POST', self::SPRINT . '/terms/withdraw', 'rest_withdraw' );
+    $this->route( 'POST', self::SPRINT . '/write-up', 'rest_write_up' );
+    $this->route( 'POST', self::SPRINT . '/seats/(?P<seat>[a-z0-9_-]+)/clear', 'rest_clear_seat' );
     $this->route( 'GET', self::SPRINT . '/chronicle', 'rest_chronicle' );
     $this->route( 'GET', self::SPRINT . '/chronicle/verify', 'rest_verify_chronicle' );
   }
@@ -36,6 +46,146 @@ class Xophz_Compass_Xp_Pacts_Rest {
       'permission_callback' => 'is_user_logged_in',
     ) );
   }
+
+  private static function params( WP_REST_Request $request ): array {
+    $params = $request->get_json_params();
+    return is_array( $params ) ? $params : array();
+  }
+
+  /**
+   * Let someone with a role on the Pact change it, if the rules allow $action.
+   *
+   * @param callable $work Gets the locked row and the rule state; returns a WP_Error to undo.
+   * @return true|WP_Error
+   */
+  private static function change( WP_REST_Request $request, string $action, callable $work ) {
+    $sprint_id = (string) $request->get_param( 'id' );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id );
+    if ( is_wp_error( $access ) ) {
+      return $access;
+    }
+    $result = Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function ( array $row ) use ( $action, $work ) {
+      $state = Xophz_Compass_Xp_Pacts_Rules::state( $row, get_current_user_id() );
+      return Xophz_Compass_Xp_Pacts_Rules::refusal( $state, $action ) ?? $work( $row, $state );
+    } );
+    return is_wp_error( $result ) ? $result : true;
+  }
+
+  // ------------------------------------------------------------------- terms
+
+  public function rest_kits() {
+    return rest_ensure_response( array( 'kits' => Xophz_Compass_Xp_Pacts_Kits::all() ) );
+  }
+
+  public function rest_terms( WP_REST_Request $request ) {
+    $access = Xophz_Compass_Xp_Sprints_Access::require_role( (string) $request->get_param( 'id' ) );
+    return is_wp_error( $access ) ? $access : self::terms_response( (string) $access['row']['id'] );
+  }
+
+  private static function terms_response( string $sprint_id ): WP_REST_Response {
+    $row     = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
+    $state   = Xophz_Compass_Xp_Pacts_Rules::state( $row, get_current_user_id() );
+    $current = Xophz_Compass_Xp_Pacts_Terms::current( $sprint_id );
+    $open    = Xophz_Compass_Xp_Pacts_Rules::sees_open( $state ) ? $current['open'] : null;
+    return rest_ensure_response( array(
+      'sealed'  => $current['sealed'],
+      'open'    => $open,
+      'changes' => $open && $current['sealed'] ? Xophz_Compass_Xp_Pacts_Terms::diff( $current['sealed']['terms'], $open['terms'] ) : array(),
+      'seats'   => self::seats( $state ),
+      'can'     => Xophz_Compass_Xp_Pacts_Rules::can( $state ),
+    ) );
+  }
+
+  /** The table as people see it. `sealed` is about the offered version, or the one in force. */
+  public static function seats( array $state ): array {
+    $row     = $state['row'];
+    $version = (int) $row['offered_version'] ?: (int) $row['sealed_version'];
+    $is_lead = 'lead' === $state['role'] && ! Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row );
+    return array_map( function ( $seat ) use ( $state, $row, $version, $is_lead ) {
+      $user_id  = (int) $seat['user_id'];
+      $seal     = $state['seals'][ $version ][ $seat['seat_id'] ] ?? null;
+      $is_bound = $seal || ( (int) $row['sealed_version'] > 0 && ! (int) $seat['is_pending'] );
+      return array(
+        'id'         => (string) $seat['seat_id'],
+        'label'      => (string) $seat['label'],
+        'user_id'    => $user_id,
+        'name'       => $user_id ? Xophz_Compass_Xp_Sprints_Store::public_name( $user_id ) : '',
+        'is_pending' => (bool) (int) $seat['is_pending'],
+        'sealed'     => null !== $seal,
+        'sealed_at'  => $seal ? mysql_to_rfc3339( $seal['sealed_at'] ) . 'Z' : null,
+        'typed_name' => $seal ? (string) $seal['typed_name'] : '',
+        'can_clear'  => $is_lead && $user_id > 0 && ! $is_bound,
+      );
+    }, $state['seats'] );
+  }
+
+  public function rest_terms_version( WP_REST_Request $request ) {
+    $access = Xophz_Compass_Xp_Sprints_Access::require_role( (string) $request->get_param( 'id' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
+    }
+    $version     = Xophz_Compass_Xp_Pacts_Terms::get_version( (string) $access['row']['id'], (int) $request->get_param( 'version' ) );
+    $was_offered = $version && null !== $version['offered_at'];
+    $is_visible  = $was_offered || ( $version && ( 'lead' === $access['role'] || 'observer' === $access['role'] || Xophz_Compass_Xp_Pacts_Seats::of_user( (string) $access['row']['id'], get_current_user_id() ) ) );
+    return $is_visible
+      ? rest_ensure_response( $version )
+      : new WP_Error( 'version_not_found', 'That version of the terms was not found.', array( 'status' => 404 ) );
+  }
+
+  public function rest_save_terms( WP_REST_Request $request ) {
+    $row    = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( (string) $request->get_param( 'id' ) );
+    $action = $row && (int) $row['sealed_version'] > 0 ? 'propose_change' : 'edit_terms';
+    $saved  = self::change( $request, $action, function ( array $row ) use ( $request ) {
+      $terms = Xophz_Compass_Xp_Pacts_Terms::normalise( array( 'kit' => $row['kit'] ) + self::params( $request ), false );
+      return is_wp_error( $terms ) ? $terms : Xophz_Compass_Xp_Pacts_Terms::save_draft( $row, get_current_user_id(), $terms );
+    } );
+    return is_wp_error( $saved ) ? $saved : self::terms_response( (string) $request->get_param( 'id' ) );
+  }
+
+  public function rest_offer( WP_REST_Request $request ) {
+    $done = self::change( $request, 'offer', function ( array $row ) {
+      return Xophz_Compass_Xp_Pacts_Terms::offer( $row, get_current_user_id() );
+    } );
+    return is_wp_error( $done ) ? $done : self::terms_response( (string) $request->get_param( 'id' ) );
+  }
+
+  public function rest_withdraw( WP_REST_Request $request ) {
+    $done = self::change( $request, 'withdraw', function ( array $row ) {
+      return Xophz_Compass_Xp_Pacts_Terms::withdraw( $row, get_current_user_id() );
+    } );
+    return is_wp_error( $done ) ? $done : self::terms_response( (string) $request->get_param( 'id' ) );
+  }
+
+  /** Draft terms for a Sprint from before Pacts. It keeps running as it was until they are sealed. */
+  public function rest_write_up( WP_REST_Request $request ) {
+    $done = self::change( $request, 'write_it_up', function ( array $row ) {
+      $terms = Xophz_Compass_Xp_Pacts_Terms::normalise( Xophz_Compass_Xp_Pacts_Terms::from_sprint( $row ), false );
+      return is_wp_error( $terms ) ? $terms : self::start( (string) $row['id'], get_current_user_id(), $terms, $terms['seats'][0]['id'] );
+    } );
+    return is_wp_error( $done ) ? $done : self::terms_response( (string) $request->get_param( 'id' ) );
+  }
+
+  /** Version 1 and its seats. Runs inside Chronicle::transact. */
+  public static function start( string $sprint_id, int $user_id, array $terms, string $seat_id ) {
+    Xophz_Compass_Xp_Pacts_Terms::update_sprint( $sprint_id, array( 'kit' => $terms['kit'] ) );
+    Xophz_Compass_Xp_Pacts_Terms::insert_version( $sprint_id, $user_id, $terms );
+    Xophz_Compass_Xp_Pacts_Seats::sync( $sprint_id, null, $terms );
+    return '' === $seat_id ? true : Xophz_Compass_Xp_Pacts_Seats::seat_user( $sprint_id, $seat_id, $user_id, $user_id );
+  }
+
+  public function rest_clear_seat( WP_REST_Request $request ) {
+    $sprint_id = (string) $request->get_param( 'id' );
+    $access    = Xophz_Compass_Xp_Sprints_Access::require_role( $sprint_id, array( 'lead' ) );
+    if ( is_wp_error( $access ) ) {
+      return $access;
+    }
+    $done = Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function ( array $row ) use ( $request ) {
+      return Xophz_Compass_Xp_Pacts_Seats::clear( $row, (string) $request->get_param( 'seat' ), get_current_user_id() );
+    } );
+    return is_wp_error( $done ) ? $done : self::terms_response( $sprint_id );
+  }
+
+  // --------------------------------------------------------------- chronicle
 
   public function rest_chronicle( WP_REST_Request $request ) {
     $access = Xophz_Compass_Xp_Sprints_Access::require_role( (string) $request->get_param( 'id' ) );

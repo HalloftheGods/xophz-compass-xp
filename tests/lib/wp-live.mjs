@@ -63,3 +63,17 @@ export const PHP_HELPERS = `
     }
   };
 `;
+
+/** PHP defining $terms( $over ): complete two-seat terms, with top-level keys replaced by $over. */
+export const PACT_HELPERS = `
+  $terms = function ( $over = array() ) {
+    return array_merge( array(
+      'title'    => 'Bread for books',
+      'summary'  => 'Say it, 😀 誓い.',
+      'seats'    => array( array( 'id' => 's1', 'label' => 'Maker' ), array( 'id' => 's2', 'label' => 'Client' ) ),
+      'promises' => array( array( 'id' => 'p1', 'by' => 's1', 'to' => 's2', 'what' => 'Bake a loaf', 'due' => null, 'size' => 'medium', 'value_cents' => 0 ) ),
+      'money'    => array( 'billing_type' => 'none', 'budget_cents' => 0, 'deposit_percent' => 0 ),
+      'ending'   => 'When the loaf is eaten.',
+    ), $over );
+  };
+`;

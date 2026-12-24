@@ -64,7 +64,7 @@ class Xophz_Compass_Xp_Party_Sprint_Link {
   }
 
   /**
-   * Each party's newest Sprint that is not archived, keyed by party id, read in one query. `id` is
+   * Each party's newest Sprint that is not archived or still being agreed, keyed by party id, read in one query. `id` is
    * '' for a viewer who cannot open the Sprint, by the rules of Sprints_Access::viewer_role.
    *
    * @return array<int, array{id:string, title:string, quests_verified:int, quests_total:int, progress_percent:int}>
@@ -81,12 +81,12 @@ class Xophz_Compass_Xp_Party_Sprint_Link {
     $rows  = $wpdb->get_results(
       $wpdb->prepare(
         "SELECT s.id, s.party_id, s.title, r.owner_id, m.role,
-           ( SELECT COUNT(*) FROM {$t['quests']} q WHERE q.sprint_id = s.id ) AS total,
+           ( SELECT COUNT(*) FROM {$t['quests']} q WHERE q.sprint_id = s.id AND q.status <> 'withdrawn' ) AS total,
            ( SELECT COUNT(*) FROM {$t['quests']} q WHERE q.sprint_id = s.id AND q.status = 'verified' ) AS verified
          FROM {$t['sprints']} s
          LEFT JOIN {$t['realms']} r ON r.id = s.realm_id
          LEFT JOIN {$t['sprint_members']} m ON m.sprint_id = s.id AND m.user_id = %d
-         WHERE s.party_id IN ({$marks}) AND s.status <> 'archived'
+         WHERE s.party_id IN ({$marks}) AND s.status NOT IN ('archived', 'draft', 'offered')
          ORDER BY s.created_at DESC, s.id DESC",
         array_merge( array( $viewer_id ), $ids )
       )

@@ -171,6 +171,14 @@ class Xophz_Compass_Xp_Sprints_Rest {
       return new WP_Error( 'invalid_assignee', 'Quests sent with a new Sprint can only be assigned to you.', array( 'status' => 400 ) );
     }
 
+    $draft = isset( $params['kit'] ) ? self::draft_terms( $params ) : null;
+    if ( is_wp_error( $draft ) ) {
+      return $draft;
+    }
+    if ( $draft ) {
+      $sent_quests = array();
+    }
+
     $blueprint    = Xophz_Compass_Xp_Sprints_Store::get_blueprint_for( (string) ( $params['blueprint_id'] ?? '' ), $user_id );
     $duration     = $blueprint ? (int) $blueprint['default_duration_days'] : 30;
     $default_date = gmdate( 'Y-m-d', strtotime( "+{$duration} days" ) );
@@ -188,7 +196,7 @@ class Xophz_Compass_Xp_Sprints_Rest {
       return new WP_Error( 'xp_forge_party_forbidden', 'You can only link a sprint to a party you lead.', array( 'status' => 403 ) );
     }
 
-    $sprint = array(
+    $sprint  = array(
         'id'              => $sprint_id,
         'realm_id'        => $realm_id,
         'blueprint_id'    => $blueprint ? $blueprint['id'] : null,
@@ -205,11 +213,16 @@ class Xophz_Compass_Xp_Sprints_Rest {
         'party_id'        => $party_id,
         'created_at'      => current_time( 'mysql' ),
     );
+    if ( $draft ) {
+      $sprint = array_merge( $sprint, array( 'status' => 'draft', 'title' => sanitize_text_field( $draft['title'] ), 'target_date' => null, 'billing_type' => 'none', 'budget_cents' => 0 ) );
+    }
+    $seat_id = ! $draft || false === ( $params['take_seat'] ?? true ) ? '' : (string) ( $params['seat_id'] ?? $draft['seats'][0]['id'] );
     $created = Xophz_Compass_Xp_Pacts_Chronicle::transact(
       $sprint_id,
-      function () use ( $sprint_id, $user_id ) {
+      function () use ( $sprint_id, $user_id, $draft, $seat_id ) {
         self::insert_lead( $sprint_id, $user_id );
-        return Xophz_Compass_Xp_Pacts_Chronicle::append( $sprint_id, $user_id, 'created', array() );
+        Xophz_Compass_Xp_Pacts_Chronicle::append( $sprint_id, $user_id, 'created', array() );
+        return $draft ? Xophz_Compass_Xp_Pacts_Rest::start( $sprint_id, $user_id, $draft, $seat_id ) : true;
       },
       function () use ( $sprint, $t, $wpdb ) {
         Xophz_Compass_Xp_Pacts_Chronicle::must( $wpdb->insert( $t['sprints'], $sprint ) );
@@ -265,6 +278,19 @@ class Xophz_Compass_Xp_Sprints_Rest {
     return rest_ensure_response( $hydrated );
   }
 
+  /** The first draft for a new Pact: its kit, with anything the request already filled in. */
+  private static function draft_terms( array $params ) {
+    $kit = Xophz_Compass_Xp_Pacts_Kits::get( is_string( $params['kit'] ) ? $params['kit'] : '' );
+    if ( ! $kit ) {
+      return new WP_Error( 'unknown_kit', 'That kind of Pact does not exist.', array( 'status' => 400 ) );
+    }
+    $sent = is_array( $params['terms'] ?? null ) ? $params['terms'] : array();
+    return Xophz_Compass_Xp_Pacts_Terms::normalise(
+      array( 'kit' => $kit['id'] ) + $sent + array( 'title' => $params['title'] ?? '' ) + $kit['terms'],
+      false
+    );
+  }
+
   private static function insert_lead( string $sprint_id, int $user_id ): void {
     global $wpdb;
     $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
@@ -284,6 +310,10 @@ class Xophz_Compass_Xp_Sprints_Rest {
     }
 
     $params  = $request->get_json_params() ?: $request->get_params();
+    $locked  = self::agreed_fields_error( $access['row'], $params );
+    if ( $locked ) {
+      return $locked;
+    }
     $data    = array();
     $formats = array();
 
@@ -314,6 +344,19 @@ class Xophz_Compass_Xp_Sprints_Rest {
 
     $fresh = Xophz_Compass_Xp_Sprints_Store::get_sprint_row( $sprint_id );
     return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $fresh, get_current_user_id() ) );
+  }
+
+  /** What a Pact agrees to changes only through its terms. A finished one can still be put away. */
+  private static function agreed_fields_error( array $row, array $params ): ?WP_Error {
+    if ( Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $row ) ) {
+      $only_archives = array( 'archived' ) === array_values( array_intersect_key( $params, array_flip( array( 'title', 'status', 'target_date', 'billing_type', 'budget_cents' ) ) ) );
+      return $only_archives ? null : Xophz_Compass_Xp_Pacts_Chronicle::finished_error();
+    }
+    $is_governed = '' !== (string) $row['kit'] && ( (int) $row['sealed_version'] > 0 || in_array( $row['status'], array( 'draft', 'offered' ), true ) );
+    $is_touched  = array_intersect_key( $params, array_flip( array( 'title', 'status', 'target_date', 'billing_type', 'budget_cents' ) ) );
+    return $is_governed && $is_touched
+      ? new WP_Error( 'pact_sealed', 'This is part of the terms. Change it there, so everyone can agree to it.', array( 'status' => 409 ) )
+      : null;
   }
 
   public function rest_save_blueprint( WP_REST_Request $request ) {
@@ -395,7 +438,10 @@ class Xophz_Compass_Xp_Sprints_Rest {
       return new WP_Error( 'invalid_code', 'Summon link code not found.', array( 'status' => 404 ) );
     }
 
-    Xophz_Compass_Xp_Sprints_Invites::join( $row, $user_id, 'member' );
+    $joined = Xophz_Compass_Xp_Sprints_Invites::join( $row, $user_id, 'member' );
+    if ( is_wp_error( $joined ) ) {
+      return $joined;
+    }
     return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id ) );
   }
 
@@ -415,17 +461,23 @@ class Xophz_Compass_Xp_Sprints_Rest {
       return new WP_Error( 'invalid_user', 'A valid user_id is required.', array( 'status' => 400 ) );
     }
 
-    $wpdb->replace(
-      $t['sprint_members'],
-      array(
-        'sprint_id'            => $sprint_id,
-        'user_id'              => $user_id,
-        'role'                 => Xophz_Compass_Xp_Sprints_Store::sanitize_member_role( (string) ( $params['role'] ?? 'member' ) ),
-        'payout_split_percent' => max( 0, min( 100, (int) ( $params['payout_split_percent'] ?? 0 ) ) ),
-        'joined_at'            => current_time( 'mysql' ),
-      ),
-      array( '%s', '%d', '%s', '%d', '%s' )
+    $member = array(
+      'sprint_id'            => $sprint_id,
+      'user_id'              => $user_id,
+      'role'                 => Xophz_Compass_Xp_Sprints_Store::sanitize_member_role( (string) ( $params['role'] ?? 'member' ) ),
+      'payout_split_percent' => max( 0, min( 100, (int) ( $params['payout_split_percent'] ?? 0 ) ) ),
+      'joined_at'            => current_time( 'mysql' ),
     );
+    $added  = Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function () use ( $wpdb, $t, $member ) {
+      $is_new = ! Xophz_Compass_Xp_Sprints_Access::is_member( $member['sprint_id'], $member['user_id'] );
+      Xophz_Compass_Xp_Pacts_Chronicle::must( $wpdb->replace( $t['sprint_members'], $member ) );
+      return $is_new
+        ? Xophz_Compass_Xp_Pacts_Chronicle::append( $member['sprint_id'], get_current_user_id(), 'joined', array( 'user_id' => $member['user_id'], 'role' => $member['role'] ) )
+        : true;
+    } );
+    if ( is_wp_error( $added ) ) {
+      return $added;
+    }
 
     return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, get_current_user_id() ) );
   }

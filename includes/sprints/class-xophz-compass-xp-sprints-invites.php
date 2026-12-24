@@ -5,11 +5,12 @@
  *
  * A lead mints a token tied to one Sprint and one role, with a use cap and an expiry. Whoever
  * redeems it joins that Sprint with exactly that role: the role is never read from the redeemer's
- * request. Redeeming when already on the roster consumes nothing and changes no role.
+ * request. Redeeming when already on the roster consumes nothing and changes no role. An invite for
+ * a Pact seat is single use, and also gives the redeemer that seat.
  *
  * Routes (xp/v1):
  *   GET    /sprints/{id}/invites          lead: active invites
- *   POST   /sprints/{id}/invites          lead: { role, max_uses (0 = unlimited), expires_in_days }
+ *   POST   /sprints/{id}/invites          lead: { role, max_uses (0 = unlimited), expires_in_days, seat_id }
  *   POST   /sprints/{id}/invites/{token}/revoke  lead: revoke (POST: the app's REST client has no DELETE)
  *   GET    /invites/{token}               anyone: preview (Sprint title, Realm, role, inviter)
  *   POST   /invites/{token}/redeem        logged in: join
@@ -116,7 +117,8 @@ class Xophz_Compass_Xp_Sprints_Invites {
     $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
 
     $role     = Xophz_Compass_Xp_Sprints_Store::sanitize_member_role( (string) ( $input['role'] ?? 'member' ) );
-    $max_uses = max( 0, min( self::MAX_USES_CAP, (int) ( $input['max_uses'] ?? 1 ) ) );
+    $seat_id  = (string) ( $input['seat_id'] ?? '' );
+    $max_uses = '' !== $seat_id ? 1 : max( 0, min( self::MAX_USES_CAP, (int) ( $input['max_uses'] ?? 1 ) ) );
     $days     = (int) ( $input['expires_in_days'] ?? self::DEFAULT_EXPIRY_DAYS );
     $days     = max( 1, min( self::MAX_EXPIRY_DAYS, $days ) );
     $now      = current_time( 'mysql' );
@@ -125,6 +127,7 @@ class Xophz_Compass_Xp_Sprints_Invites {
       'token'      => self::generate_token(),
       'sprint_id'  => $sprint_id,
       'role'       => $role,
+      'seat_id'    => $seat_id,
       'max_uses'   => $max_uses,
       'uses'       => 0,
       'expires_at' => gmdate( 'Y-m-d H:i:s', strtotime( $now ) + $days * DAY_IN_SECONDS ),
@@ -132,7 +135,7 @@ class Xophz_Compass_Xp_Sprints_Invites {
       'created_by' => $created_by,
       'created_at' => $now,
     );
-    $wpdb->insert( $t['sprint_invites'], $row, array( '%s', '%s', '%s', '%d', '%d', '%s', '%s', '%d', '%s' ) );
+    $wpdb->insert( $t['sprint_invites'], $row, array( '%s', '%s', '%s', '%s', '%d', '%d', '%s', '%s', '%d', '%s' ) );
 
     return self::format( $row );
   }
@@ -156,32 +159,42 @@ class Xophz_Compass_Xp_Sprints_Invites {
   /**
    * Add the user to the Sprint roster with the given role. An existing member keeps their role.
    *
-   * @return bool True when a new roster row was written.
+   * @return bool|WP_Error True when a new roster row was written.
    */
-  public static function join( array $sprint_row, int $user_id, string $role ): bool {
+  public static function join( array $sprint_row, int $user_id, string $role ) {
     $sprint_id = (string) $sprint_row['id'];
     if ( Xophz_Compass_Xp_Sprints_Access::is_member( $sprint_id, $user_id ) ) {
       return false;
     }
+    $joined = Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function () use ( $sprint_id, $user_id, $role ) {
+      return self::add_to_roster( $sprint_id, $user_id, $role );
+    } );
+    if ( true === $joined ) {
+      self::welcome( $sprint_id, $user_id, $role );
+    }
+    return $joined;
+  }
 
+  /** Runs inside Chronicle::transact. False when they are already on the roster. */
+  private static function add_to_roster( string $sprint_id, int $user_id, string $role ): bool {
+    if ( Xophz_Compass_Xp_Sprints_Access::is_member( $sprint_id, $user_id ) ) {
+      return false;
+    }
     global $wpdb;
-    $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
-    $wpdb->insert(
+    $t    = Xophz_Compass_Xp_Sprints_Schema::table_names();
+    $role = Xophz_Compass_Xp_Sprints_Store::sanitize_member_role( $role );
+    Xophz_Compass_Xp_Pacts_Chronicle::must( $wpdb->insert(
       $t['sprint_members'],
-      array(
-        'sprint_id'            => $sprint_id,
-        'user_id'              => $user_id,
-        'role'                 => Xophz_Compass_Xp_Sprints_Store::sanitize_member_role( $role ),
-        'payout_split_percent' => 0,
-        'joined_at'            => current_time( 'mysql' ),
-      ),
-      array( '%s', '%d', '%s', '%d', '%s' )
-    );
+      array( 'sprint_id' => $sprint_id, 'user_id' => $user_id, 'role' => $role, 'payout_split_percent' => 0, 'joined_at' => current_time( 'mysql' ) )
+    ) );
+    Xophz_Compass_Xp_Pacts_Chronicle::append( $sprint_id, $user_id, 'joined', array( 'user_id' => $user_id, 'role' => $role ) );
+    return true;
+  }
 
+  private static function welcome( string $sprint_id, int $user_id, string $role ): void {
     // Viral loop: every summoned guest automatically receives a free personal Realm.
     Xophz_Compass_Xp_Sprints_Store::ensure_personal_realm( $user_id );
     do_action( 'xophz_hog_sprint_summoned', $sprint_id, $user_id, $role );
-    return true;
   }
 
   /**
@@ -200,7 +213,12 @@ class Xophz_Compass_Xp_Sprints_Invites {
       return new WP_Error( 'invalid_code', 'Summon link not found.', array( 'status' => 404 ) );
     }
 
-    if ( Xophz_Compass_Xp_Sprints_Access::is_member( (string) $row['id'], $user_id ) ) {
+    $sprint_id = (string) $row['id'];
+    $seat_id   = (string) $invite['seat_id'];
+    $has_it    = '' === $seat_id
+      ? Xophz_Compass_Xp_Sprints_Access::is_member( $sprint_id, $user_id )
+      : Xophz_Compass_Xp_Pacts_Seats::of_user( $sprint_id, $user_id ) === $seat_id;
+    if ( $has_it ) {
       return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id ) );
     }
 
@@ -209,9 +227,28 @@ class Xophz_Compass_Xp_Sprints_Invites {
       return self::gone( $reason );
     }
 
+    // The claim, the roster row and the seat are saved together, so a refused seat spends nothing.
+    $joined = Xophz_Compass_Xp_Pacts_Chronicle::transact( $sprint_id, function () use ( $invite, $sprint_id, $seat_id, $user_id ) {
+      if ( ! self::claim_use( $invite ) ) {
+        return self::gone( 'used_up' );
+      }
+      $is_new = self::add_to_roster( $sprint_id, $user_id, (string) $invite['role'] );
+      $seated = '' === $seat_id ? true : Xophz_Compass_Xp_Pacts_Seats::seat_user( $sprint_id, $seat_id, $user_id, $user_id );
+      return is_wp_error( $seated ) ? $seated : $is_new;
+    } );
+    if ( is_wp_error( $joined ) ) {
+      return $joined;
+    }
+    if ( $joined ) {
+      self::welcome( $sprint_id, $user_id, (string) $invite['role'] );
+    }
+    return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id ) );
+  }
+
+  private static function claim_use( array $invite ): bool {
     global $wpdb;
-    $t       = Xophz_Compass_Xp_Sprints_Schema::table_names();
-    $claimed = $wpdb->query(
+    $t = Xophz_Compass_Xp_Sprints_Schema::table_names();
+    return 1 === (int) $wpdb->query(
       $wpdb->prepare(
         "UPDATE {$t['sprint_invites']} SET uses = uses + 1
          WHERE token = %s AND revoked_at IS NULL
@@ -221,12 +258,6 @@ class Xophz_Compass_Xp_Sprints_Invites {
         current_time( 'mysql' )
       )
     );
-    if ( 1 !== (int) $claimed ) {
-      return self::gone( 'used_up' );
-    }
-
-    self::join( $row, $user_id, (string) $invite['role'] );
-    return rest_ensure_response( Xophz_Compass_Xp_Sprints_Store::hydrate_sprint( $row, $user_id ) );
   }
 
   private static function gone( string $reason ): WP_Error {
@@ -243,6 +274,7 @@ class Xophz_Compass_Xp_Sprints_Invites {
       'token'      => (string) $row['token'],
       'sprint_id'  => (string) $row['sprint_id'],
       'role'       => (string) $row['role'],
+      'seat_id'    => (string) $row['seat_id'],
       'max_uses'   => (int) $row['max_uses'],
       'uses'       => (int) $row['uses'],
       'expires_at' => $row['expires_at'] ? (string) $row['expires_at'] : null,
@@ -266,8 +298,20 @@ class Xophz_Compass_Xp_Sprints_Invites {
     if ( is_wp_error( $access ) ) {
       return $access;
     }
-    $params = $request->get_json_params() ?: $request->get_params();
-    return rest_ensure_response( self::create( (string) $access['row']['id'], get_current_user_id(), is_array( $params ) ? $params : array() ) );
+    if ( Xophz_Compass_Xp_Pacts_Chronicle::is_finished( $access['row'] ) ) {
+      return Xophz_Compass_Xp_Pacts_Chronicle::finished_error();
+    }
+    $params  = $request->get_json_params() ?: $request->get_params();
+    $params  = is_array( $params ) ? $params : array();
+    $seat_id = (string) ( $params['seat_id'] ?? '' );
+    $seat    = '' !== $seat_id ? Xophz_Compass_Xp_Pacts_Seats::get( (string) $access['row']['id'], $seat_id ) : null;
+    if ( '' !== $seat_id && ! $seat ) {
+      return Xophz_Compass_Xp_Pacts_Seats::not_found_error();
+    }
+    if ( $seat && null !== $seat['user_id'] ) {
+      return Xophz_Compass_Xp_Pacts_Seats::taken_error();
+    }
+    return rest_ensure_response( self::create( (string) $access['row']['id'], get_current_user_id(), $params ) );
   }
 
   public function rest_revoke( WP_REST_Request $request ) {

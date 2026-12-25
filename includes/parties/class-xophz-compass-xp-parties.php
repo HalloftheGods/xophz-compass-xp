@@ -87,37 +87,6 @@ class Xophz_Compass_Xp_Parties {
       'permission_callback' => 'is_user_logged_in',
     ) );
 
-    register_rest_route( 'xp/v1', '/parties/(?P<id>\d+)/members', array(
-      'methods'             => 'POST',
-      'callback'            => array( $this, 'rest_add_member' ),
-      'permission_callback' => 'is_user_logged_in',
-    ) );
-
-    register_rest_route( 'xp/v1', '/parties/(?P<id>\d+)/members/(?P<uid>\d+)', array(
-      array(
-        'methods'             => array( 'PATCH', 'PUT' ),
-        'callback'            => array( $this, 'rest_update_member_role' ),
-        'permission_callback' => 'is_user_logged_in',
-      ),
-      array(
-        'methods'             => 'DELETE',
-        'callback'            => array( $this, 'rest_remove_member' ),
-        'permission_callback' => 'is_user_logged_in',
-      ),
-    ) );
-
-    register_rest_route( 'xp/v1', '/parties/(?P<id>\d+)/members/(?P<uid>\d+)/role', array(
-      'methods'             => 'POST',
-      'callback'            => array( $this, 'rest_update_member_role' ),
-      'permission_callback' => 'is_user_logged_in',
-    ) );
-
-    register_rest_route( 'xp/v1', '/parties/(?P<id>\d+)/members/(?P<uid>\d+)/remove', array(
-      'methods'             => 'POST',
-      'callback'            => array( $this, 'rest_remove_member' ),
-      'permission_callback' => 'is_user_logged_in',
-    ) );
-
     register_rest_route( 'xp/v1', '/parties/(?P<id>\d+)/events', array(
       'methods'             => 'POST',
       'callback'            => array( $this, 'rest_create_event' ),
@@ -331,6 +300,9 @@ class Xophz_Compass_Xp_Parties {
     }
 
     $user_id = get_current_user_id();
+    if ( (int) $party->post_author === $user_id ) {
+      return new WP_Error( 'leader_cannot_leave', 'Hand the guild to another member before you leave.', array( 'status' => 400 ) );
+    }
     $members = self::read_meta_list( $party->ID, self::META_MEMBERS );
     $next    = array_values( array_filter( $members, function ( $m ) use ( $user_id ) {
       return (int) ( $m['user_id'] ?? 0 ) !== $user_id;
@@ -340,7 +312,8 @@ class Xophz_Compass_Xp_Parties {
     return rest_ensure_response( self::serialize_party( $party ) );
   }
 
-  private static function can_manage_party( WP_Post $party, int $user_id ): bool {
+  /** The leader and site admins. What Officers may do is in Xophz_Compass_Xp_Party_Roster. */
+  public static function can_manage_party( WP_Post $party, int $user_id ): bool {
     if ( user_can( $user_id, 'manage_options' ) ) {
       return true;
     }
@@ -410,95 +383,6 @@ class Xophz_Compass_Xp_Parties {
 
     $fresh = get_post( $party->ID );
     return rest_ensure_response( self::serialize_party( $fresh instanceof WP_Post ? $fresh : $party ) );
-  }
-
-  public function rest_add_member( WP_REST_Request $request ) {
-    $party = self::require_party( (int) $request->get_param( 'id' ) );
-    if ( is_wp_error( $party ) ) {
-      return $party;
-    }
-    $actor_id = get_current_user_id();
-    if ( ! self::can_manage_party( $party, $actor_id ) ) {
-      return new WP_Error( 'forbidden', 'Only the guild leader or an admin can add members.', array( 'status' => 403 ) );
-    }
-
-    $params    = (array) $request->get_json_params();
-    $target_id = (int) ( $params['user_id'] ?? 0 );
-    $role      = sanitize_text_field( (string) ( $params['role'] ?? 'Member' ) );
-    if ( $target_id <= 0 || ! get_userdata( $target_id ) ) {
-      return new WP_Error( 'invalid_user', 'Selected member was not found.', array( 'status' => 404 ) );
-    }
-
-    $members = self::read_meta_list( $party->ID, self::META_MEMBERS );
-    if ( ! self::is_member( $members, $target_id ) ) {
-      $members[] = array(
-        'user_id'   => $target_id,
-        'role'      => '' !== $role ? $role : 'Member',
-        'joined_at' => gmdate( 'c' ),
-      );
-      update_post_meta( $party->ID, self::META_MEMBERS, $members );
-      Xophz_Compass_Xp_Players::modify_stat( $target_id, 'parties_joined', 1 );
-    }
-
-    return rest_ensure_response( self::serialize_party( $party ) );
-  }
-
-  public function rest_update_member_role( WP_REST_Request $request ) {
-    $party = self::require_party( (int) $request->get_param( 'id' ) );
-    if ( is_wp_error( $party ) ) {
-      return $party;
-    }
-    $actor_id = get_current_user_id();
-    if ( ! self::can_manage_party( $party, $actor_id ) ) {
-      return new WP_Error( 'forbidden', 'Only the guild leader or an admin can change member roles.', array( 'status' => 403 ) );
-    }
-
-    $target_id = (int) $request->get_param( 'uid' );
-    $params    = (array) $request->get_json_params();
-    $role      = sanitize_text_field( (string) ( $params['role'] ?? '' ) );
-    if ( '' === $role ) {
-      return new WP_Error( 'invalid_role', 'Role cannot be empty.', array( 'status' => 400 ) );
-    }
-
-    $members = self::read_meta_list( $party->ID, self::META_MEMBERS );
-    foreach ( $members as &$member ) {
-      if ( (int) ( $member['user_id'] ?? 0 ) === $target_id ) {
-        $member['role'] = $role;
-      }
-    }
-    unset( $member );
-    update_post_meta( $party->ID, self::META_MEMBERS, $members );
-
-    return rest_ensure_response( self::serialize_party( $party ) );
-  }
-
-  public function rest_remove_member( WP_REST_Request $request ) {
-    $party = self::require_party( (int) $request->get_param( 'id' ) );
-    if ( is_wp_error( $party ) ) {
-      return $party;
-    }
-    $actor_id = get_current_user_id();
-    if ( ! self::can_manage_party( $party, $actor_id ) ) {
-      return new WP_Error( 'forbidden', 'Only the guild leader or an admin can remove members.', array( 'status' => 403 ) );
-    }
-
-    $target_id = (int) $request->get_param( 'uid' );
-    if ( $target_id === (int) $party->post_author ) {
-      return new WP_Error( 'cannot_remove_leader', 'The guild leader cannot be removed.', array( 'status' => 400 ) );
-    }
-
-    $members = self::read_meta_list( $party->ID, self::META_MEMBERS );
-    $next    = array_values( array_filter( $members, function ( $m ) use ( $target_id ) {
-      return (int) ( $m['user_id'] ?? 0 ) !== $target_id;
-    } ) );
-    update_post_meta( $party->ID, self::META_MEMBERS, $next );
-    $was_removed = count( $next ) < count( $members );
-    if ( $was_removed ) {
-      // They knew the code, so it must not let them straight back in.
-      Xophz_Compass_Xp_Party_Sessions::rotate_invite_code( $party->ID );
-    }
-
-    return rest_ensure_response( self::serialize_party( $party ) );
   }
 
   public function rest_create_event( WP_REST_Request $request ) {
@@ -848,7 +732,10 @@ class Xophz_Compass_Xp_Parties {
     $invite     = $is_insider ? Xophz_Compass_Xp_Party_Sessions::ensure_invite_code( $post->ID ) : '';
     $raw_events = Xophz_Compass_Xp_Party_Sessions::read_list( $post->ID, Xophz_Compass_Xp_Party_Sessions::META_EVENTS );
     $raw_match  = $is_insider ? Xophz_Compass_Xp_Party_Sessions::read_list( $post->ID, Xophz_Compass_Xp_Party_Sessions::META_MATCHES ) : array();
-    $hydrated_m = array_map( array( __CLASS__, 'hydrate_member' ), $members );
+    $leader_id  = (int) $post->post_author;
+    $hydrated_m = array_map( function ( $member ) use ( $leader_id ) {
+      return self::hydrate_member( $member, $leader_id );
+    }, $members );
     $events     = Xophz_Compass_Xp_Party_Sessions::hydrate_events( $raw_events );
     if ( ! $is_insider ) {
       $events = Xophz_Compass_Xp_Party_Sessions::outsider_events( $events, $viewer_id );
@@ -860,7 +747,7 @@ class Xophz_Compass_Xp_Parties {
 
     return array(
       'id'          => (int) $post->ID,
-      'leader_id'   => (int) $post->post_author,
+      'leader_id'   => $leader_id,
       'title'       => (string) $post->post_title,
       'pitch'       => (string) $post->post_content,
       'realm'       => $realm,
@@ -882,14 +769,15 @@ class Xophz_Compass_Xp_Parties {
     );
   }
 
-  private static function hydrate_member( array $member ): array {
+  private static function hydrate_member( array $member, int $leader_id ): array {
     $uid  = (int) ( $member['user_id'] ?? 0 );
     $user = get_userdata( $uid );
     return array(
       'user_id'   => $uid,
       'name'      => $user ? Xophz_Compass_Xp_Public_Name::for_user( $user ) : 'Unknown',
       'avatar'    => $user ? (string) get_avatar_url( $uid, array( 'size' => 64 ) ) : '',
-      'role'      => (string) ( $member['role'] ?? 'Builder' ),
+      'role'      => Xophz_Compass_Xp_Party_Roster::display_role( $member, $leader_id ),
+      'is_officer' => $uid !== $leader_id && ! empty( $member['is_officer'] ),
       'joined_at' => (string) ( $member['joined_at'] ?? '' ),
     );
   }
@@ -908,7 +796,7 @@ class Xophz_Compass_Xp_Parties {
   }
 
   /** The party, or the same 404 whether it is missing or unlisted and hidden from the current user. */
-  private static function require_party( int $id ) {
+  public static function require_party( int $id ) {
     $post      = get_post( $id );
     $is_public = $post && self::CPT === $post->post_type && 'publish' === $post->post_status;
     if ( ! $is_public || ! self::can_see_party( $post, get_current_user_id() ) ) {
